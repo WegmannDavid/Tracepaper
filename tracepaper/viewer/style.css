@@ -92,13 +92,8 @@ button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 2px rgba(0, 0,
 .tpv-pipette { width: 28px; padding: 0; display: grid; place-items: center; }
 
 /* What the colour picker would pick. */
-#tpv-pick-box {
-  fill: none;
-  stroke: #0284c7;
-  stroke-width: 1.5;
-  stroke-dasharray: 4 3;
-  pointer-events: none;
-}
+/* The colour picker asks whether the pointer is on a shape's outline (sheetdoc.js). */
+.tpv-hit-stroke { pointer-events: stroke !important; }
 
 .tpv-primary { background: var(--accent); color: #fff; padding: 4px 16px; }
 .tpv-primary:hover:not(:disabled) { background: var(--accent-hover); }
@@ -179,18 +174,32 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
   white-space: pre;
 }
 
-/* The 3D view's axes, above its hint line. */
+/* The 3D view's cube and axes, above its hint line. Only the cube takes the mouse: round it,
+   the view below does. */
 .tpv-axes {
   position: absolute;
-  left: 8px;
-  bottom: 28px;
-  width: 90px;
-  height: 90px;
+  left: 4px;
+  bottom: 26px;
+  width: 156px;
+  height: 156px;
   overflow: visible;
   pointer-events: none;
+  user-select: none;
   font: 600 12px system-ui, sans-serif;
 }
 .tpv-axes line { stroke-width: 2.5; stroke-linecap: round; }
+.tpv-axes text { text-anchor: middle; dominant-baseline: central; }
+.tpv-axes [data-dir] { pointer-events: auto; cursor: pointer; stroke: none; }
+.tpv-axes [data-dir].hot { fill: #b9d0fb; }
+.tpv-cube-face { fill: none; stroke: #6b6f76; stroke-width: 1; stroke-linejoin: round; }
+.tpv-cube-name { font: 600 12px system-ui, sans-serif; fill: #454a52; }
+/* The view's controls, in the bottom left of both pages, above the line of coordinates or
+   hints: on a drawing, Fit and the dimensions' text size; in 3D, beside the cube, Fit, a quarter
+   turn either way, then Edges, Transparent and Perspective. */
+.tpv-rule { width: 1px; margin: 4px 3px; background: var(--line); }
+.tpv-axes ~ .tpv-viewtools { left: 164px; }
+.tpv-viewtools { position: absolute; left: 8px; bottom: 30px; background: color-mix(in srgb, var(--well) 85%, transparent); }
+.tpv-axes line.tpv-cube-behind { stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.45; }
 
 .tpv-toast {
   position: absolute;

@@ -121,41 +121,46 @@ export function fontSizeOf(el, root) {
 }
 
 const SHAPES = new Set(['path', 'line', 'polyline', 'polygon', 'circle', 'ellipse', 'rect', 'text', 'tspan']);
-// The point itself first, then rings out to 6 px, so thin lines are easy to hit.
-const PICK_OFFSETS = [[0, 0], ...[2, 4, 6].flatMap((r) => Array.from({ length: 8 },
-  (_, i) => [r * Math.cos(i * Math.PI / 4), r * Math.sin(i * Math.PI / 4)]))];
-
 function toHex(css) {
   const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+)(%?))?\s*\)$/.exec(css);
   if (!m || (m[4] !== undefined && +m[4] === 0)) return null; // not a plain colour, or transparent
   return `#${[m[1], m[2], m[3]].map((v) => Math.round(+v).toString(16).padStart(2, '0')).join('')}`;
 }
 
-// The colour an element is drawn in: text by its fill, other shapes by their outline, else their fill.
-function paintOf(el) {
-  const cs = getComputedStyle(el);
-  const paints = el.localName === 'text' || el.localName === 'tspan' ? [cs.fill] : [cs.stroke, cs.fill];
-  for (const p of paints) {
-    const hex = toHex(p);
-    if (hex) return hex;
-  }
-  return null;
+// Whether a point of the window is on el's outline, as the browser draws it (lines keep
+// their width on screen): asked of its own hit test, by way of a class the page's style
+// gives pointer-events: stroke.
+function onStroke(el, clientX, clientY) {
+  el.classList.add('tpv-hit-stroke');
+  const on = document.elementsFromPoint(clientX, clientY).includes(el);
+  el.classList.remove('tpv-hit-stroke');
+  if (!el.classList.length) el.removeAttribute('class'); // as it was: a sketch file is the sheet as it is
+  return on;
 }
 
-// The visible shape of the sheet root at a point of the window, and its colour: {el,
-// color, from}, where from names the nearest element with an id (the shape, its
-// dimension, or its layer) and the layer.
+// The colour el is drawn in at a point of the window that it covers: text in its fill; another
+// shape in its outline's colour on its outline, and in its fill's inside. null where it has no
+// plain colour there, such as a hatching's pattern.
+function paintAt(el, clientX, clientY) {
+  const cs = getComputedStyle(el);
+  if (el.localName === 'text' || el.localName === 'tspan') return toHex(cs.fill);
+  const stroke = toHex(cs.stroke);
+  return stroke && onStroke(el, clientX, clientY) ? stroke : toHex(cs.fill);
+}
+
+// What the sheet root shows at a point of the window, exactly there, and its colour: {el,
+// color, from}, where from names the nearest element with an id (the shape, its dimension,
+// or its layer) and the layer. As the 3D view's picker, it takes what is drawn under the
+// pointer itself, not what is near it.
 export function colourAt(root, clientX, clientY) {
-  for (const [dx, dy] of PICK_OFFSETS) {
-    for (const el of document.elementsFromPoint(clientX + dx, clientY + dy)) {
-      if (!SHAPES.has(el.localName) || !root.contains(el)) continue;
-      const color = paintOf(el);
-      if (!color) continue; // e.g. the hatching's pattern fill: look further down
-      const named = el.closest('[id]');
-      const id = named && named !== root && root.contains(named) ? named.id : null;
-      const layer = allNodes(root).filter((g) => g.contains(el)).pop(); // the innermost
-      return { el, color, from: { id, layer: layer ? pathOf(layer, root) : null } };
-    }
+  for (const el of document.elementsFromPoint(clientX, clientY)) {
+    if (!SHAPES.has(el.localName) || !root.contains(el)) continue;
+    const color = paintAt(el, clientX, clientY);
+    if (!color) continue; // e.g. the hatching's pattern fill: look further down
+    const named = el.closest('[id]');
+    const id = named && named !== root && root.contains(named) ? named.id : null;
+    const layer = allNodes(root).filter((g) => g.contains(el)).pop(); // the innermost
+    return { el, color, from: { id, layer: layer ? pathOf(layer, root) : null } };
   }
   return null;
 }

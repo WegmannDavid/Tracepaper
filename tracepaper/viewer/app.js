@@ -2,7 +2,7 @@
 // constraint labels and sketch on top, with the mouse or a tablet's pen.
 // Save writes <sheet>.sketch.svg (SPEC.md §3).
 import * as A from './annotations.js';
-import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, coalesced, pxPerUnit, swatch, toLocal } from './ink.js';
+import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, coalesced, pickerButtons, pxPerUnit, swatch, toLocal } from './ink.js';
 import { FieldView } from './fieldview.js';
 import { FramePanel } from './frames.js';
 import { cutPath, loadParts } from './livecut.js';
@@ -34,7 +34,7 @@ const ui = {
   host: $('tpv-host'), sheet: $('tpv-sheet'), layers: $('tpv-layers'), status: $('tpv-status'),
   coords: $('tpv-coords'), toast: $('tpv-toast'), empty: $('tpv-empty'), save: $('tpv-save'),
   undo: $('tpv-undo'), clear: $('tpv-clear'), fit: $('tpv-fit'), swatches: $('tpv-swatches'),
-  penButton: $('tpv-pen-button'), penCursor: $('tpv-pen-cursor'), pickBox: $('tpv-pick-box'),
+  penButton: $('tpv-pen-button'), penCursor: $('tpv-pen-cursor'),
   frames: $('tpv-frames'), framesHead: $('tpv-frames-head'), fields: $('tpv-fields'), fieldsHead: $('tpv-fields-head'),
   textSmaller: $('tpv-text-smaller'), textLarger: $('tpv-text-larger'), textSize: $('tpv-text'),
   motion: $('tpv-motion'), motionHead: $('tpv-motion-head'),
@@ -668,7 +668,7 @@ function setHover(el) {
 function updateCursor() {
   const t = gesture?.type;
   ui.stage.style.cursor = t === 'pan' || t === 'pinch' || t === 'drag' ? 'grabbing'
-    : spaceHeld ? 'grab'
+    : spaceHeld || state.tool === 'pan' ? 'grab'
     : state.tool === 'erase' ? ERASER_CURSOR
     : state.tool === 'pen' || state.tool === 'pick' || state.tool === 'measure' ? 'crosshair'
     : hover ? 'grab' : 'default';
@@ -758,7 +758,7 @@ function onPointerDown(e) {
     // A pen's eraser end erases, whatever the tool; so does the mouse with Erase.
     gesture = { type: 'erase', id: e.pointerId, removed: [] };
     ink.eraseAt(e.clientX, e.clientY, gesture.removed);
-  } else if (e.button === 1 || e.button === 2 || (e.button === 0 && (spaceHeld || e.shiftKey))) {
+  } else if (e.button === 1 || e.button === 2 || (e.button === 0 && (spaceHeld || e.shiftKey || state.tool === 'pan'))) {
     gesture = startPan(e);
     // In Measure, a right click that doesn't drag starts the measurement again.
     gesture.clears = e.button === 2 && state.tool === 'measure';
@@ -774,8 +774,10 @@ function onPointerDown(e) {
     return;
   } else if (state.tool === 'pen') gesture = { type: 'stroke', id: e.pointerId, ...beginStroke(e.clientX, e.clientY) };
   else {
+    // Neither pen nor eraser: the left button moves a label, and nothing else.
     const hit = hitTest(e.clientX, e.clientY);
-    gesture = hit ? startDrag(hit, e) : startPan(e);
+    if (!hit) return;
+    gesture = startDrag(hit, e);
   }
   capture(e);
   e.preventDefault();
@@ -833,12 +835,12 @@ function onWheel(e) {
 
 // ---- Commands ---------------------------------------------------------------
 
+// The measure tool (measure.js) has no button or key for now: only setTool('measure') switches to it.
 function setTool(tool) {
   if (tool === 'pick' && state.tool !== 'pick') state.prevTool = state.tool;
   state.tool = tool;
   for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
   if (tool !== 'move') setHover(null);
-  if (tool !== 'pick') showPickBox(null);
   if (tool !== 'measure') measure.clear();
   updateCursor();
 }
@@ -863,20 +865,8 @@ function usePicked() {
 
 const describe = (from) => [from.id, from.layer && `(${from.layer})`].filter(Boolean).join(' ');
 
-function showPickBox(el) {
-  const box = ui.pickBox;
-  if (!el) { box.setAttribute('visibility', 'hidden'); return; }
-  const r = el.getBoundingClientRect(), s = ui.stage.getBoundingClientRect(), pad = 3;
-  box.setAttribute('x', r.left - s.left - pad);
-  box.setAttribute('y', r.top - s.top - pad);
-  box.setAttribute('width', r.width + 2 * pad);
-  box.setAttribute('height', r.height + 2 * pad);
-  box.removeAttribute('visibility');
-}
-
 function previewPick(clientX, clientY) {
   const hit = colourAt(state.root, clientX, clientY);
-  showPickBox(hit?.el ?? null);
   if (hit) ui.coords.textContent += `   ${hit.color}  ${describe(hit.from)}`;
 }
 
@@ -887,10 +877,7 @@ function pickColor(clientX, clientY) {
     return;
   }
   state.picked = { color: hit.color, from: hit.from };
-  ui.picked.dataset.color = hit.color;
-  ui.picked.style.setProperty('--c', hit.color);
-  ui.picked.title = `${hit.color} from ${describe(hit.from) || 'the sheet'} (5)`;
-  ui.picked.hidden = false;
+  picker.show(hit.color, describe(hit.from));
   selectInk(hit.color, hit.from);
   setTool(state.prevTool);
   toast(`Ink: ${hit.color} from ${describe(hit.from) || 'the sheet'}`);
@@ -1042,24 +1029,14 @@ INK_COLORS.forEach((_, i) => {
 });
 
 // The last colour picked from the sheet, shown once there is one, and the picker itself.
-ui.picked = document.createElement('button');
-ui.picked.className = 'tpv-swatch tpv-picked';
-ui.picked.hidden = true;
-ui.picked.setAttribute('aria-label', 'Picked ink colour');
-ui.picked.append(document.createElement('span'));
+const picker = pickerButtons('the sheet');
+ui.picked = picker.picked;
 ui.picked.addEventListener('click', usePicked);
-const pipette = document.createElement('button');
-pipette.className = 'tpv-pipette';
-pipette.dataset.tool = 'pick';
-pipette.title = 'Pick an ink colour from the sheet (I)';
-pipette.setAttribute('aria-label', 'Pick an ink colour from the sheet');
-pipette.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" '
-  + 'stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">'
-  + '<path d="M10.2 3.2l1.3-1.3a1.8 1.8 0 0 1 2.6 2.6l-1.3 1.3"/><path d="M8.6 3.6l3.8 3.8"/>'
-  + '<path d="M10.5 5.5l-6.6 6.6-.6 2.6 2.6-.6 6.6-6.6"/></svg>';
-ui.swatches.append(ui.picked, pipette);
+ui.swatches.append(ui.picked, picker.pipette);
 
-for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
+// Pan, Pen and Erase switch off again when chosen once more: then the left button only moves labels ('move').
+const toggleTool = (tool) => setTool(state.tool === tool ? 'move' : tool);
+for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => toggleTool(b.dataset.tool));
 ui.undo.addEventListener('click', undo);
 ui.clear.addEventListener('click', clearInk);
 ui.fit.addEventListener('click', fit);
@@ -1067,7 +1044,7 @@ ui.textSmaller.addEventListener('click', () => stepText(-1));
 ui.textLarger.addEventListener('click', () => stepText(1));
 ui.save.addEventListener('click', save);
 // Don't leave toolbar buttons focused, or Space would press them.
-ui.bar.addEventListener('click', (e) => { if (e.target.closest('button')) e.target.closest('button').blur(); });
+for (const el of [ui.bar, $('tpv-viewtools')]) el.addEventListener('click', (e) => e.target.closest('button')?.blur());
 
 ui.sheet.addEventListener('change', () => {
   const name = ui.sheet.value;
@@ -1103,13 +1080,13 @@ window.addEventListener('keydown', (e) => {
   if (e.key === ' ') {
     e.preventDefault();
     if (!spaceHeld) { spaceHeld = true; setHover(null); updateCursor(); }
-  } else if (key === 'p') setTool('pen');
-  else if (key === 'x') setTool('erase');
-  else if (key === 'v' || key === 'm') setTool('move');
+  } else if (key === 'p') toggleTool('pen');
+  else if (key === 'h') toggleTool('pan');
+  else if (key === 'x') toggleTool('erase');
   else if (key === 'i') setTool('pick');
   else if (key === 'escape' && state.tool === 'pick') setTool(state.prevTool);
   else if (key === 'escape' && state.tool === 'measure') measure.clear();
-  else if (key === 'r') setTool('measure');
+  else if (key === 'escape') setTool('move');
   else if (key === 'f') fit();
   else if (['1', '2', '3', '4'].includes(e.key)) setColor(Number(e.key) - 1);
   else if (e.key === '5') usePicked();
@@ -1126,7 +1103,7 @@ new ResizeObserver(() => { tablet.render(); viewChanged(); }).observe(ui.stage);
 panelDivider(document.querySelector('main'));
 // Anything drawn changing changes the tablet's picture; the pointer's marks and highlights don't.
 new MutationObserver((changes) => {
-  if (changes.some((c) => c.target !== ui.penCursor && c.target !== ui.pickBox && c.attributeName !== 'class')) {
+  if (changes.some((c) => c.target !== ui.penCursor && c.attributeName !== 'class')) {
     viewChanged();
   }
 }).observe(ui.stage, { subtree: true, childList: true, attributes: true, characterData: true });

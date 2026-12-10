@@ -10,7 +10,7 @@ import { TP_NS, fmt } from './annotations.js';
 import { CadControls } from './controls.js';
 import { Edges } from './edges.js';
 import { FramePanel } from './frames.js';
-import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, coalesced, swatch } from './ink.js';
+import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, coalesced, pickerButtons, swatch } from './ink.js';
 import { $, CLIENT, fetchOk, listViews, panelDivider, renderViewsMenu, toaster, viewUrl } from './page.js';
 import { ScreenFeed, Tablet } from './pen.js';
 import { renderLayers } from './screen.js';
@@ -19,6 +19,7 @@ import { SliderPanel } from './sliders.js';
 import { split, splitSegments, withMade } from './bend.js';
 import { Slices } from './slices.js';
 import { flatten, hiddenAndShown, renderTree } from './tree.js';
+import { AXIS_COLORS, ViewCube, directionName } from './viewcube.js';
 
 const POLL_MS = 1000;
 // Drawn at this many times the screen's resolution and scaled down, which smooths edges and
@@ -34,19 +35,15 @@ const LOOKS = {
 };
 const ui = {
   canvas: $('tpv-canvas'), view: $('tpv-view'), status: $('tpv-status'), empty: $('tpv-empty'),
-  toast: $('tpv-toast'), axes: $('tpv-axes'), edges: $('tpv-edges'), slices: $('tpv-slices'),
+  toast: $('tpv-toast'), axes: $('tpv-axes'), cube: $('tpv-cube'), edges: $('tpv-edges'), slices: $('tpv-slices'),
   penButton: $('tpv-pen-button'), penCursor: $('tpv-pen-cursor'), fit: $('tpv-fit'), tree: $('tpv-layers'),
-  bar: $('tpv-bar'), ink: $('tpv-ink'), inkLayer: $('tp-sketch'), sketch: $('tpv-sketch'), erase: $('tpv-erase'), swatches: $('tpv-swatches'),
+  bar: $('tpv-bar'), ink: $('tpv-ink'), inkLayer: $('tp-sketch'), swatches: $('tpv-swatches'),
   undo: $('tpv-undo'), clear: $('tpv-clear'), save: $('tpv-save'), hint: $('tpv-hint'),
   transparent: $('tpv-transparent'), perspective: $('tpv-perspective'),
   frames: $('tpv-frames'), framesHead: $('tpv-frames-head'), motion: $('tpv-motion'), motionHead: $('tpv-motion-head'),
 };
 const viewName = decodeURIComponent(location.pathname.slice('/view/'.length));
 const toast = toaster(ui.toast);
-
-// CAD's axes, drawn in the bottom left as the camera sees them.
-const AXES = [['x', [1, 0, 0], '#dc2626'], ['y', [0, 1, 0], '#16a34a'], ['z', [0, 0, 1], '#2563eb']];
-const AXIS_PX = 30;
 
 // glTF is y up; CAD files exported from z-up CAD carry a turn into it on their root,
 // so a CAD direction (x, y, z) is (x, z, -y) in the scene.
@@ -111,7 +108,9 @@ const state = {
   // the sketch file's time, while there is one, and whether its ink was wiped from the view
   // (turning it), so that saving would replace ink the AI hasn't seen; gen counts saves,
   // which polls in flight ignore.
-  drawing: false, erasing: false, color: INK_COLORS[0][1], undo: [], dirty: false, sketchMtime: null, sketchWiped: false,
+  drawing: false, erasing: false, color: INK_COLORS[0][1], undo: [],
+  picking: false, prevTool: 'move', colorFrom: null, picked: null, // the colour picker: the node whose colour the ink has
+  dirty: false, sketchMtime: null, sketchWiped: false,
   gen: 0, saving: false,
   transparent: false, // the transparent view
   perspective: false, radius: 1, // the perspective view, and the model's bounding radius for it
@@ -133,19 +132,11 @@ function render() {
   if (feed && streaming()) screenChanged(); // feed: once the page is set up
 }
 
-// Each axis as the camera sees it, the ones pointing away drawn first. Pointing at the
-// viewer or away, an axis shrinks to its label.
+// The view cube and CAD's axes, in the bottom left, as the camera sees them.
+const cube = new ViewCube(ui.cube, (look) => frame(look));
 function renderAxes() {
   const toView = camera.quaternion.clone().invert();
-  const axes = AXES.map(([name, dir, color]) => {
-    const v = toScene(dir).applyQuaternion(toView); // x right, y up, z towards the viewer
-    return { name, color, x: v.x * AXIS_PX, y: -v.y * AXIS_PX, z: v.z };
-  }).sort((a, b) => a.z - b.z);
-  const f = (n) => n.toFixed(1);
-  ui.axes.innerHTML = '<circle r="2.5" fill="#57606a"/>' + axes.map(({ name, color, x, y }) => (
-    `<line data-axis="${name}" x1="0" y1="0" x2="${f(x)}" y2="${f(y)}" stroke="${color}"/>`
-    + `<text x="${f(x * 1.3)}" y="${f(y * 1.3)}" fill="${color}" text-anchor="middle" dominant-baseline="central">`
-    + `${name.toUpperCase()}</text>`)).join('');
+  cube.render((v) => toScene(v).applyQuaternion(toView).toArray());
 }
 
 function resize() {
@@ -188,6 +179,16 @@ function frame(look) {
   camera.zoom = 1;
   state.half = sphere.radius * 1.08;
   resize();
+}
+
+// Turn the view a quarter about the line of sight: clockwise on screen for 1, the other way
+// for -1. From the left, say, what was up then points right. With ink on it, asks first.
+function roll(quarters) {
+  if (!state.model || !mayTurn()) return;
+  const { up, back } = viewAxes();
+  camera.up.copy(up.applyAxisAngle(back, quarters * Math.PI / 2)); // the camera the other way round
+  camera.lookAt(controls.target);
+  render();
 }
 
 // Each CAD face is a mesh of its own in the file. They are drawn merged instead, one mesh
@@ -307,7 +308,7 @@ function faceSection() {
 }
 
 function buildSliceControls() {
-  const colors = Object.fromEntries(AXES.map(([name, , color]) => [name, color]));
+  const colors = AXIS_COLORS;
   const rows = slices.planes.map((p) => {
     const row = document.createElement('div');
     row.className = 'tpv-slice';
@@ -624,10 +625,13 @@ function updateStatus() {
   ui.perspective.disabled = sketching();
   ui.perspective.title = ui.perspective.disabled ? 'Sketching is done in the orthographic view'
     : 'Draw with perspective, as a camera sees it, instead of orthographic (O)';
-  ui.hint.textContent = state.drawing ? 'Drag to draw · right-drag to pan · scroll to zoom'
-    : state.erasing ? 'Drag over strokes to erase them · right-drag to pan · scroll to zoom'
-    : ink.empty ? 'Drag to rotate · right-drag to pan · scroll to zoom'
-    : 'Turning the view wipes the ink · right-drag to pan · scroll to zoom';
+  const rest = 'middle-drag to pan · scroll to zoom';
+  ui.hint.textContent = state.drawing ? `Drag to draw · ${rest}`
+    : state.erasing ? `Drag over strokes to erase them · ${rest}`
+    : state.picking ? `Click a part to ink in its colour · ${rest}`
+    : controls.leftPans ? 'Drag to pan · right-drag to rotate · scroll to zoom'
+    : ink.empty ? `Right-drag to rotate · ${rest}`
+    : `Turning the view wipes the ink · ${rest}`;
 }
 
 async function poll() {
@@ -665,7 +669,6 @@ async function poll() {
 
 const sketchFile = `${viewName.split('/').pop()}.sketch.svg`;
 const PICTURE_SCALE = 2; // pixels of the saved picture of the view to each of the window's
-const LOOK_NAMES = { iso: 'isometric', top: 'from above', front: 'from the front', right: 'from the right' };
 const NS = { inkscape: 'http://www.inkscape.org/namespaces/inkscape', tp: TP_NS, xlink: 'http://www.w3.org/1999/xlink' };
 
 const ink = new Ink({
@@ -744,12 +747,24 @@ function setDrawing(on) {
 }
 
 // What the mouse's left button does over the view: 'draw', 'erase', or null to turn it.
+// The toolbar's tools, as on a drawing: pan, pen and erase, for the left button, or none
+// ('move'), when it does nothing. Choosing the one that is on switches it off.
+function setTool(tool) {
+  if (tool === toolNow()) tool = 'move';
+  if (tool === 'pick') state.prevTool = toolNow(); // back to it once a colour is picked
+  if (tool === 'pen') setDrawing(true);
+  else setMouse(['erase', 'pan', 'pick'].includes(tool) ? tool : null);
+}
+function toolNow() {
+  return state.drawing ? 'pen' : state.erasing ? 'erase' : state.picking ? 'pick' : controls.leftPans ? 'pan' : 'move';
+}
 function setMouse(mode) {
   state.drawing = mode === 'draw';
   state.erasing = mode === 'erase';
-  controls.drawing = !!mode; // the left button is the page's
-  ui.sketch.setAttribute('aria-pressed', String(state.drawing));
-  ui.erase.setAttribute('aria-pressed', String(state.erasing));
+  controls.leftPans = mode === 'pan';
+  state.picking = mode === 'pick';
+  const tool = toolNow();
+  for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
   updateCursor();
   updateStatus();
   screenChanged();
@@ -762,17 +777,55 @@ function holdSpace(on) {
 }
 
 function updateCursor() {
-  ui.canvas.style.cursor = controls.space ? 'grab' : state.drawing ? 'crosshair' : state.erasing ? ERASER_CURSOR : '';
+  ui.canvas.style.cursor = controls.space || controls.leftPans ? 'grab' : state.drawing || state.picking ? 'crosshair' : state.erasing ? ERASER_CURSOR : '';
 }
 
-function setColor(i) {
-  state.color = INK_COLORS[i][1];
-  for (const b of ui.swatches.children) b.setAttribute('aria-pressed', String(b.dataset.color === state.color));
+// Ink in color; from: the path of the node it was picked from, if it was.
+function selectInk(color, from) {
+  Object.assign(state, { color, colorFrom: from });
+  for (const b of ui.swatches.querySelectorAll('.tpv-swatch')) {
+    b.setAttribute('aria-pressed', String(from ? b === ui.picked : b.dataset.color === color && b !== ui.picked));
+  }
+}
+function setColor(i) { selectInk(INK_COLORS[i][1], null); }
+
+// ---- Colour picker: ink in the colour of a part, as on a drawing (SPEC.md §3)
+
+// The part drawn under a point of the window: its node's path and its colour there. Not
+// what is hidden, nor what the slice planes cut away.
+const raycaster = new THREE.Raycaster();
+function partAt(clientX, clientY) {
+  if (!state.model) return null;
+  const r = ui.canvas.getBoundingClientRect();
+  const at = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2);
+  raycaster.setFromCamera(at, viewCamera());
+  const nodes = new Map(flatten(state.tree).filter((n) => n.obj.userData.own && !n.hidden).map((n) => [n.obj.userData.own, n]));
+  const faces = [...nodes.keys()].flatMap((own) => own.children.filter((m) => m.isMesh && own.userData.materials.includes(m.material)));
+  for (const hit of raycaster.intersectObjects(faces, false)) {
+    const { clippingPlanes: planes, clipIntersection, color } = hit.object.material;
+    const away = (p) => p.distanceToPoint(hit.point) < 0;
+    if (planes?.length && (clipIntersection ? planes.every(away) : planes.some(away))) continue; // cut away there
+    return { from: nodes.get(hit.object.parent).key, color: `#${color.getHexString()}` };
+  }
+  return null;
+}
+
+function pickColor(clientX, clientY) {
+  const hit = partAt(clientX, clientY);
+  if (!hit) {
+    toast('Nothing to pick a colour from here');
+    return;
+  }
+  state.picked = hit;
+  picker.show(hit.color, hit.from);
+  selectInk(hit.color, hit.from);
+  setTool(state.prevTool);
+  toast(`Ink: ${hit.color} from ${hit.from}`);
 }
 
 function beginStroke(clientX, clientY) {
   if (state.perspective) setPerspective(false); // the tablet's pen, which draws whatever the mouse does
-  const s = ink.begin(clientX, clientY, state.color);
+  const s = ink.begin(clientX, clientY, state.color, state.colorFrom);
   if (frames.label) s.path.setAttributeNS(TP_NS, 'tp:frame', frames.label); // the frame it was drawn on
   return s;
 }
@@ -788,6 +841,11 @@ function undo() {
 function onPointerDown(e) {
   if (!state.model || gesture) return;
   const left = e.button === 0 && !e.shiftKey && !controls.space && e.pointerType !== 'touch';
+  if (state.picking && left) {
+    pickColor(e.clientX, e.clientY);
+    e.preventDefault();
+    return;
+  }
   if ((e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32)) || (state.erasing && left)) {
     gesture = { type: 'erase', id: e.pointerId, removed: [] };
     ink.eraseAt(e.clientX, e.clientY, gesture.removed);
@@ -799,6 +857,12 @@ function onPointerDown(e) {
 }
 
 function onPointerMove(e) {
+  if (state.picking && !gesture) { // what a click would pick, as a drawing's coordinates line says it
+    const hit = partAt(e.clientX, e.clientY);
+    if (hit) ui.hint.textContent = `${hit.color}  ${hit.from}`;
+    else updateStatus();
+    return;
+  }
   if (gesture?.id !== e.pointerId) return;
   if (gesture.type === 'stroke') ink.extend(gesture, coalesced(e));
   else for (const [x, y] of coalesced(e)) ink.eraseAt(x, y, gesture.removed);
@@ -829,9 +893,12 @@ function describeSlices() {
   return `kept: ${on.map((p) => `${p.axis} ${p.flip ? '≥' : '≤'} ${fmt(p.at, 2)}`).join(', ')}`;
 }
 
+// The direction looked from, in words where it is one of the view cube's.
 function lookName(back) {
-  const name = Object.keys(LOOKS).find((k) => toScene(LOOKS[k].dir).normalize().dot(back) > 1 - 1e-6);
-  return name ? LOOK_NAMES[name] : `from (${fromScene(back).map((c) => c.toFixed(2)).join(', ')})`;
+  const from = fromScene(back), most = Math.max(...from.map(Math.abs));
+  const dir = from.map((c) => Math.round(c / most));
+  const named = toScene(dir).normalize().dot(back) > 1 - 1e-6;
+  return named ? directionName(dir) : `from (${from.map((c) => c.toFixed(2)).join(', ')})`;
 }
 
 // The view as a sketch file (SPEC.md §3.1): a picture of it on a layer of its own, the ink
@@ -991,8 +1058,8 @@ function renderScreen() {
 
 // ---- Wiring
 
-for (const b of document.querySelectorAll('[data-look]')) b.addEventListener('click', () => frame(LOOKS[b.dataset.look]));
 ui.fit.addEventListener('click', () => frame(null));
+for (const b of document.querySelectorAll('[data-roll]')) b.addEventListener('click', () => roll(+b.dataset.roll));
 ui.edges.addEventListener('click', () => showEdges(!edges?.shown));
 ui.transparent.addEventListener('click', () => setTransparent(!state.transparent));
 ui.perspective.addEventListener('click', () => setPerspective(!state.perspective));
@@ -1002,13 +1069,17 @@ INK_COLORS.forEach((_, i) => {
   b.addEventListener('click', () => setColor(i));
   ui.swatches.append(b);
 });
-ui.sketch.addEventListener('click', () => setDrawing(!state.drawing));
-ui.erase.addEventListener('click', () => setMouse(state.erasing ? null : 'erase'));
+// The last colour picked from the model, shown once there is one, and the picker itself.
+const picker = pickerButtons('the model', false); // no key: the number keys look from the standard directions here
+ui.picked = picker.picked;
+ui.picked.addEventListener('click', () => { if (state.picked) selectInk(state.picked.color, state.picked.from); });
+ui.swatches.append(ui.picked, picker.pipette);
+for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
 ui.undo.addEventListener('click', undo);
 ui.clear.addEventListener('click', () => ink.clear());
 ui.save.addEventListener('click', save);
 // Don't leave toolbar buttons focused, or keys would press them.
-ui.bar.addEventListener('click', (e) => e.target.closest('button')?.blur());
+for (const el of [ui.bar, $('tpv-viewtools')]) el.addEventListener('click', (e) => e.target.closest('button')?.blur());
 ui.view.addEventListener('change', () => {
   if (ui.view.value === viewName) return;
   if (state.dirty && !confirm(`Discard the unsaved ink on ${viewName}?`)) {
@@ -1041,9 +1112,11 @@ window.addEventListener('keydown', (e) => {
   else if (key === 'e') showEdges(!edges?.shown);
   else if (key === 't') setTransparent(!state.transparent);
   else if (key === 'o' && !sketching()) setPerspective(!state.perspective);
-  else if (key === 'p') setDrawing(!state.drawing);
-  else if (key === 'x') setMouse(state.erasing ? null : 'erase');
-  else if (key === 'escape') setMouse(null);
+  else if (key === 'p') setTool('pen');
+  else if (key === 'h') setTool('pan');
+  else if (key === 'i') setTool('pick');
+  else if (key === 'x') setTool('erase');
+  else if (key === 'escape') setTool('move');
 });
 window.addEventListener('keyup', (e) => { if (e.key === ' ') holdSpace(false); });
 window.addEventListener('blur', () => holdSpace(false)); // its keyup goes elsewhere
@@ -1059,6 +1132,6 @@ poll();
 tablet.connect();
 
 // For debugging from the console and for tests/test_browser.py.
-window.tracepaper3d = { THREE, scene, camera, controls, state, ready, frame, LOOKS, toScene, CLIENT, tablet, flatten,
+window.tracepaper3d = { THREE, scene, camera, controls, state, ready, frame, roll, LOOKS, toScene, CLIENT, tablet, flatten,
   showEdges, setTransparent, setPerspective, viewCamera, slices, ink, pen, save, undo, setDrawing, viewArea,
-  frames, sliders, renderScreen, setMouse };
+  frames, sliders, renderScreen, setMouse, setTool, partAt };

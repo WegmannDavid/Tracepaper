@@ -29,6 +29,33 @@ export function swatch(i, key = true) {
   return b;
 }
 
+// The colour picker's two buttons, which go after the swatches: the colour last picked from
+// the view (what: "the sheet", "the model"), shown once there is one, and the pipette.
+export function pickerButtons(what, key = true) {
+  const picked = document.createElement('button');
+  picked.className = 'tpv-swatch tpv-picked';
+  picked.hidden = true;
+  picked.setAttribute('aria-label', 'Picked ink colour');
+  picked.append(document.createElement('span'));
+  const pipette = document.createElement('button');
+  pipette.className = 'tpv-pipette';
+  pipette.dataset.tool = 'pick';
+  pipette.title = `Pick an ink colour from ${what} (I)`;
+  pipette.setAttribute('aria-label', `Pick an ink colour from ${what}`);
+  pipette.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" '
+    + 'stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">'
+    + '<path d="M10.2 3.2l1.3-1.3a1.8 1.8 0 0 1 2.6 2.6l-1.3 1.3"/><path d="M8.6 3.6l3.8 3.8"/>'
+    + '<path d="M10.5 5.5l-6.6 6.6-.6 2.6 2.6-.6 6.6-6.6"/></svg>';
+  // Shows color as the one picked, from where (in words), for its tooltip.
+  const show = (color, from) => {
+    picked.dataset.color = color;
+    picked.style.setProperty('--c', color);
+    picked.title = `${color} from ${from || what}${key ? ' (5)' : ''}`;
+    picked.hidden = false;
+  };
+  return { picked, pipette, show };
+}
+
 // A point of the window in el's coordinates.
 export function toLocal(el, clientX, clientY) {
   const m = el.getScreenCTM();

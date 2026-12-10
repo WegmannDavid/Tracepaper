@@ -324,12 +324,15 @@ class ViewerInFirefox(unittest.TestCase):
             const s = tp.state.ink.lastElementChild;
             const ink = { stroke: s.getAttribute('stroke'), from: s.getAttributeNS(tp.A.TP_NS, 'color-from') };
             const e = screen(tp.state.ref, 20, 0);
-            const edge = pick({ x: e.x, y: e.y + 3 });  // a thin outline edge, clicked beside it
+            const beside = pick({ x: e.x, y: e.y + 3 });  // beside a thin outline edge: not the edge
+            const edge = pick(e);  // on it: its outline's colour
+            const i = screen(tp.state.ref, 20, 3);
+            const inside = pick(i);  // inside the part it bounds: only hatching, which has no one colour
             tp.setTool('move');
             tp.setColor(1);
             const toolAfterColour = tp.state.tool;
             stroke([[30, 55], [35, 57]]);
-            done({ dim, ink, edge, swatch: !document.querySelector('.tpv-picked').hidden, toolAfterColour,
+            done({ dim, ink, edge, beside, inside, classes: document.querySelectorAll('#tpv-host [class=""]').length, swatch: !document.querySelector('.tpv-picked').hidden, toolAfterColour,
                    plain: tp.state.ink.lastElementChild.hasAttributeNS(tp.A.TP_NS, 'color-from') });
         """)
         # Picking returns the mouse to its tool, Move by default; the tablet's pen draws anyway.
@@ -338,6 +341,11 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual(got["ink"], {"stroke": "#475569", "from": "d-length"})
         self.assertEqual(got["edge"]["color"], "#1a1a1a")
         self.assertEqual(got["edge"]["from"], {"id": "cut-upright", "layer": "Outline"})
+        # Exactly what is under the pointer, as in the 3D view: nothing 3 px beside the edge, nor
+        # inside the part, where the outline isn't.
+        self.assertEqual(got["beside"]["color"], "#475569")  # still the dimension's
+        self.assertEqual((got["inside"]["color"], got["inside"]["from"]), (got["edge"]["color"], got["edge"]["from"]))  # still the edge's
+        self.assertEqual(got["classes"], 0)  # asking leaves the sheet as it was
         self.assertTrue(got["swatch"])
         self.assertEqual(got["toolAfterColour"], "move")  # choosing a colour doesn't switch the mouse to Pen
         self.assertFalse(got["plain"])  # a fixed colour names no source
@@ -667,8 +675,9 @@ class ViewerInFirefox(unittest.TestCase):
         # The mouse works much as in the OCP viewer. Rotating is its trackball: a drag through the
         # middle tips the model over about a horizontal axis, one along the edge turns it about
         # the line of sight, and Ctrl keeps only the up/down part. The rotation centre stays in
-        # the middle of the view. Panning moves the model with the pointer, at OCP's 0.88, and
-        # works as on drawings: the right or middle button, or Shift or Space with the left.
+        # the middle of the view. That is the right button's. Panning moves the model with the
+        # pointer, at OCP's 0.88: the middle button, or Shift or Space with the left. The left
+        # button alone is for the pen and the eraser: it never turns or moves the view.
         moves = self.m.run("""
             const t = window.tracepaper3d, THREE = t.THREE, canvas = document.getElementById('tpv-canvas');
             canvas.setPointerCapture = () => {};  // synthetic pointers can't be captured
@@ -684,7 +693,7 @@ class ViewerInFirefox(unittest.TestCase):
             // What a drag turned, as an axis of the view before it: x right, y up, z towards you.
             const turnOf = (...args) => {
               const q0 = t.camera.quaternion.clone(), target = t.controls.target.clone();
-              drag(0, ...args);
+              drag(2, ...args);
               const turn = t.camera.quaternion.clone().multiply(q0.clone().invert());
               const axis = new THREE.Vector3(turn.x, turn.y, turn.z).normalize().applyQuaternion(q0.invert());
               const look = new THREE.Vector3(0, 0, -1).applyQuaternion(t.camera.quaternion);
@@ -702,17 +711,22 @@ class ViewerInFirefox(unittest.TestCase):
             const onScreen = () => { const v = point.clone().project(t.camera);
                                      return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height]; };
             const panned = {};
-            for (const [name, button, keys, space] of [['right', 2, {}], ['middle', 1, {}],
-                                                       ['shift', 0, { shiftKey: true }], ['space', 0, {}, true]]) {
+            const still = [t.camera.quaternion.clone(), t.camera.position.clone()];
+            drag(0, 0.5, 0.45, 0.6, 0.7);
+            const leftIdle = t.camera.quaternion.equals(still[0]) && t.camera.position.equals(still[1]);
+            for (const [name, button, keys, space, tool] of [['middle', 1, {}], ['shift', 0, { shiftKey: true }],
+                                                             ['space', 0, {}, true], ['pan tool', 0, {}, false, 'pan']]) {
+              if (tool) document.querySelector(`[data-tool=${tool}]`).click();
               if (space) window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
               const before = onScreen(), zoom = t.camera.zoom, turn = t.camera.quaternion.clone();
               drag(button, 0.5, 0.5, 0.6, 0.7, keys);
               const after = onScreen();
               if (space) window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ' }));
+              if (tool) document.querySelector(`[data-tool=${tool}]`).click();  // off again
               panned[name] = [after[0] - before[0], after[1] - before[1], t.camera.zoom / zoom,
                               t.camera.quaternion.angleTo(turn)];
             }
-            done({ tip, roll, ctrl, fitKeepsRoll, panned, pointer: [r.width * 0.1, r.height * 0.2] });
+            done({ tip, roll, ctrl, fitKeepsRoll, leftIdle, panned, pointer: [r.width * 0.1, r.height * 0.2] });
         """)
         for name, axis in (("tip", 0), ("roll", 2), ("ctrl", 0)):
             turn = moves[name]
@@ -722,6 +736,7 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertGreater(moves["roll"]["axis"][2], 0.85)  # a stock trackball has no roll at all
         self.assertGreater(moves["ctrl"]["axis"][0], 0.999)  # the sideways part of the drag is ignored
         self.assertTrue(moves["fitKeepsRoll"])
+        self.assertTrue(moves["leftIdle"])
         for name, (dx, dy, zoom, turn) in moves["panned"].items():
             for got, pointer in zip((dx, dy), moves["pointer"]):
                 self.assertAlmostEqual(got, 0.88 * pointer, delta=0.5, msg=name)
@@ -732,12 +747,64 @@ class ViewerInFirefox(unittest.TestCase):
         axes = self.m.run("""
             const t = window.tracepaper3d, seen = {};
             const lines = () => Object.fromEntries([...document.querySelectorAll('#tpv-axes line')].map((l) => [
-              l.dataset.axis, [+l.getAttribute('x2'), +l.getAttribute('y2')]]));
+              l.dataset.axis, [l.getAttribute('x2') - l.getAttribute('x1'), l.getAttribute('y2') - l.getAttribute('y1')]]));
             for (const look of ['front', 'top']) { t.frame(t.LOOKS[look]); seen[look] = lines(); }
             done(seen);
         """)
-        self.assertEqual(axes["front"], {"x": [30, 0], "y": [0, 0], "z": [0, -30]})  # y points into the screen
-        self.assertEqual(axes["top"], {"x": [30, 0], "y": [0, -30], "z": [0, 0]})
+        for look, want in (("front", {"x": [72.8, 0], "y": [0, 0], "z": [0, -72.8]}),  # y points into the screen
+                           ("top", {"x": [72.8, 0], "y": [0, -72.8], "z": [0, 0]})):
+            for axis, along in want.items():
+                for got, c in zip(axes[look][axis], along):
+                    self.assertAlmostEqual(got, c, places=1, msg=(look, axis))
+
+        # The view cube there: a face, an edge or a corner looks from that side, upright.
+        cube = self.m.run("""
+            const t = window.tracepaper3d, svg = document.getElementById('tpv-axes'), seen = {};
+            const names = () => [...svg.querySelectorAll('.tpv-cube-name')].map((e) => e.textContent).sort();
+            const from = () => {
+              const back = new t.THREE.Vector3(0, 0, 1).applyQuaternion(t.camera.quaternion);
+              const up = new t.THREE.Vector3(0, 1, 0).applyQuaternion(t.camera.quaternion);
+              const cad = (v) => [v.x, -v.z, v.y].map((c) => +c.toFixed(4) + 0);
+              return [cad(back), cad(up)];
+            };
+            const click = (dir, iso = false) => {
+              if (iso) t.frame(t.LOOKS.iso);
+              const el = svg.querySelector(`[data-dir="${dir}"]`);
+              for (const type of ['pointerdown', 'pointerup']) {
+                svg.querySelector(`[data-dir="${dir}"]`).dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0 }));
+              }
+              return el.querySelector('title').textContent;
+            };
+            t.frame(t.LOOKS.iso);
+            seen.iso = names();
+            seen.regions = svg.querySelectorAll('[data-dir]').length;
+            seen.titles = [click('1,0,0'), click('0,0,1', true), click('1,-1,1', true), click('0,-1,1', true)];
+            seen.edge = from();  // the edge between front and top
+            click('0,0,1');  // of the two faces in view now
+            seen.top = from();
+            seen.onTop = names();
+            click('0,1,1');  // an edge of the top face, as seen from above: on to the back
+            click('0,1,0');
+            seen.back = from();
+            // The arrows beside it turn the view a quarter about the line of sight.
+            const turn = (by) => document.querySelector(`[data-roll="${by}"]`).click();
+            t.frame(t.LOOKS.front);
+            turn(1);
+            seen.clockwise = from();
+            turn(-1); turn(-1);
+            seen.counter = from();
+            t.frame(t.LOOKS.iso);
+            done(seen);
+        """)
+        self.assertEqual(cube["iso"], ["Front", "Right", "Top"])
+        self.assertEqual(cube["regions"], 27)  # nine on each of the three faces in view
+        self.assertEqual(cube["titles"], ["From the right (3)", "From above (7)", "Isometric (0)", "From the front and above"])
+        self.assertEqual(cube["edge"], [[0, -0.7071, 0.7071], [0, 0.7071, 0.7071]])
+        self.assertEqual(cube["top"], [[0, 0, 1], [0, 1, 0]])
+        self.assertEqual(cube["onTop"], ["Top"])
+        self.assertEqual(cube["back"], [[0, 1, 0], [0, 0, 1]])
+        self.assertEqual(cube["clockwise"], [[0, -1, 0], [-1, 0, 0]])  # the picture clockwise: what was left is up
+        self.assertEqual(cube["counter"], [[0, -1, 0], [1, 0, 0]])
 
         # The build writes the model again: it reloads and keeps the camera.
         before = self.m.run("const t = window.tracepaper3d; t.frame(t.LOOKS.top);"
@@ -1065,19 +1132,19 @@ class ViewerInFirefox(unittest.TestCase):
         # From the right, CAD y goes right on screen and z up: the ink's coordinates.
         got = self.m.run(model3d + """
             t.frame(t.LOOKS.right);
-            document.getElementById('tpv-sketch').click();  // Sketch: the mouse draws
+            document.querySelector('[data-tool=pen]').click();  // Pen: the mouse draws
             drag(at([100, 20, 30]), at([100, 80, 70]));
             const d = layer.lastElementChild.getAttribute('d');
             // While there is ink, turning the view asks first; saying no keeps both.
-            document.getElementById('tpv-sketch').click();  // the mouse turns the view again
+            document.querySelector('[data-tool=pen]').click();  // Pen off again
             let asked = 0;
             window.confirm = () => { asked++; return false; };
             const before = t.camera.quaternion.toArray();
-            drag(at([100, 50, 50]), at([100, 70, 50]));
-            document.querySelector('[data-look="iso"]').click();
+            drag(at([100, 50, 50]), at([100, 70, 50]), 2);  // the right button turns the view
+            t.frame(t.LOOKS.iso);
             const kept = t.camera.quaternion.toArray().every((v, i) => v === before[i]);
             // Panning and zooming keep the ink on the model.
-            drag(at([100, 50, 50]), at([100, 60, 40]), 2);
+            drag(at([100, 50, 50]), at([100, 60, 40]), 1);
             const w = at([100, 50, 50]);
             canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true, cancelable: true, clientX: w.x, clientY: w.y }));
             const status = () => document.getElementById('tpv-status').textContent;
@@ -1129,7 +1196,7 @@ class ViewerInFirefox(unittest.TestCase):
             drag(at([100, 20, 30]), at([100, 80, 70]));
             const drawn = layer.children.length;
             window.confirm = () => true;
-            document.querySelector('[data-look="iso"]').click();
+            t.frame(t.LOOKS.iso);
             done({ drawn, strokes: layer.children.length, direction: direction(), dirty: t.state.dirty });
         """)
         self.assertEqual((turned["drawn"], turned["strokes"], turned["dirty"]), (1, 0, False))
@@ -1142,7 +1209,7 @@ class ViewerInFirefox(unittest.TestCase):
             drag(at([100, 20, 30]), at([100, 80, 70]));  // from the isometric direction
             t.save().then(() => {
               window.confirm = () => true;
-              document.querySelector('[data-look="right"]').click();  // wipes it, the file stays
+              t.frame(t.LOOKS.right);  // wipes it, the file stays
               drag(at([100, 20, 30]), at([100, 50, 50]));
               const d = layer.lastElementChild.getAttribute('d');
               let asked = '';
@@ -1736,10 +1803,25 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual(self.m.run(drag + "divider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));"
                                            "done(panel());"), 220)  # the usual width again
 
-    def test_mouse_starts_in_move(self):
+    def test_mouse_starts_with_neither_tool(self):
+        # Pen and Erase are off at first: the left button only moves labels. Each switches on
+        # and off, with its button or its key, and Esc switches off whichever is on.
         self.open_viewer()
-        self.assertEqual(self.m.run("done([tp.state.tool, document.querySelector('[data-tool=move]')"
-                                    ".getAttribute('aria-pressed')]);"), ["move", "true"])
+        got = self.m.run("""
+            const pressed = () => ['pen', 'erase'].map((t) => document.querySelector(`[data-tool=${t}]`).getAttribute('aria-pressed'));
+            const key = (k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k }));
+            const seen = [[tp.state.tool, ...pressed(), !!document.querySelector('[data-tool=move]')]];
+            document.querySelector('[data-tool=pen]').click();
+            seen.push([tp.state.tool, ...pressed()]);
+            document.querySelector('[data-tool=pen]').click();
+            key('x');
+            seen.push([tp.state.tool, ...pressed()]);
+            key('Escape');
+            seen.push([tp.state.tool, ...pressed()]);
+            done(seen);
+        """)
+        self.assertEqual(got, [["move", "false", "false", False], ["pen", "true", "false"],
+                               ["erase", "false", "true"], ["move", "false", "false"]])
 
     def test_angular_dimension(self):
         # An angle's arc and label can be grabbed. Dragging the label moves the arc out or in
@@ -1772,8 +1854,8 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual(got["undone"], [30, 0.5, None])
 
     def test_panning(self):
-        # As in the 3D view: the right or middle button, or Shift or Space with the left, pans,
-        # whatever the tool; in Measure a right click that doesn't drag starts again.
+        # The right or middle button, or Shift or Space with the left, pans, whatever the tool
+        # (in the 3D view the right button turns the model instead); in Measure a right click that doesn't drag starts again.
         self.open_viewer("tree.svg")
         got = self.m.run("""
             const drag = (button, from, to, keys = {}) => {
@@ -1797,6 +1879,11 @@ class ViewerInFirefox(unittest.TestCase):
               out[tool] = { right: panned(2), middle: panned(1), shift: panned(0, { shiftKey: true }), space: panned(0, {}, true) };
             }
             out.ink = tp.state.ink.children.length;
+            tp.setTool('move');
+            out.left = panned(0);  // the left button alone doesn't move the sheet
+            document.querySelector('[data-tool=pan]').click();
+            out.panTool = [panned(0), tp.state.tool];  // with Pan it does
+            tp.setTool('measure');
             const pick = (x, y) => { const p = screen(tp.state.ref, x, y); tp.measure.pick(p.x, p.y); };
             pick(0, 0); pick(40, 0);
             const p = screen(tp.state.ref, 20, 10);
@@ -1811,6 +1898,8 @@ class ViewerInFirefox(unittest.TestCase):
             for way, moved in got[tool].items():
                 self.assertEqual(moved, [30, 20, 1], (tool, way))
         self.assertEqual(got["ink"], 0)
+        self.assertEqual(got["left"], [0, 0, 1])
+        self.assertEqual(got["panTool"], [[30, 20, 1], "pan"])
         self.assertEqual((got["keptByDrag"], got["clearedByClick"]), (2, 0))
 
     def test_plot(self):
@@ -1895,6 +1984,62 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual((back["fs"], back["own"], back["heads"], back["kept"]), (3.5, None, before["heads"], None))
         (self.dir / "text-sizes.sketch.svg").unlink()
 
+    def test_pick_a_colour_in_3d(self):
+        # The pipette, as on a drawing: click a part, and the ink has its colour and says which
+        # node's it is; the tool before comes back. Off the model there is nothing to pick.
+        self.open_viewer("nested.glb")
+        got = self.m.run("""
+            const t = window.tracepaper3d, canvas = document.getElementById('tpv-canvas');
+            canvas.setPointerCapture = () => {};
+            const r = canvas.getBoundingClientRect();
+            const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
+              pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0,
+              buttons: type === 'pointerup' ? 0 : 1, clientX: r.left + r.width * x, clientY: r.top + r.height * y }));
+            const pressed = () => [...document.querySelectorAll('[data-tool][aria-pressed=true]')].map((b) => b.dataset.tool);
+            t.ready.then(() => {
+              t.frame(t.LOOKS.iso);
+              const nodes = t.flatten(t.state.tree);
+              // A point of the window with a part under it, found by looking.
+              let at = null, hit = null;
+              for (let i = 1; i < 20 && !hit; i++) for (let j = 1; j < 20 && !hit; j++) {
+                hit = t.partAt(r.left + r.width * i / 20, r.top + r.height * j / 20);
+                if (hit) at = [i / 20, j / 20];
+              }
+              const node = nodes.find((n) => n.key === hit.from);
+              document.querySelector('[data-tool=pen]').click();
+              document.querySelector('[data-tool=pick]').click();
+              const picking = pressed();
+              send('pointerdown', 0.001, 0.001);  // the corner: no part there
+              const missed = [pressed(), document.querySelector('.tpv-picked').hidden];
+              send('pointerdown', ...at);
+              send('pointerup', ...at);
+              const after = pressed(), swatch = document.querySelector('.tpv-picked');
+              send('pointerdown', 0.3, 0.3);
+              send('pointermove', 0.5, 0.4);
+              send('pointerup', 0.5, 0.4);
+              const stroke = document.getElementById('tp-sketch').lastElementChild;
+              const out = { hit, known: !!node, own: node.obj.userData.own.userData.materials.map((m) => '#' + m.color.getHexString()),
+                            picking, missed, after, shown: [swatch.hidden, swatch.dataset.color, swatch.getAttribute('aria-pressed')],
+                            stroke: [stroke.getAttribute('stroke'), stroke.getAttributeNS('urn:tracepaper:0', 'color-from')] };
+              document.querySelector('[data-color]').click();  // a pen colour again: no longer a part's
+              send('pointerdown', 0.3, 0.5);
+              send('pointermove', 0.5, 0.6);
+              send('pointerup', 0.5, 0.6);
+              out.plain = document.getElementById('tp-sketch').lastElementChild.getAttributeNS('urn:tracepaper:0', 'color-from');
+              t.ink.clear();
+              t.setTool('move');
+              t.state.dirty = false;
+              done(out);
+            });
+        """)
+        hit = got["hit"]
+        self.assertTrue(got["known"])
+        self.assertIn(hit["color"], got["own"])
+        self.assertEqual((got["picking"], got["missed"], got["after"]), (["pick"], [["pick"], True], ["pen"]))
+        self.assertEqual(got["shown"], [False, hit["color"], "true"])
+        self.assertEqual(got["stroke"], [hit["color"], hit["from"]])
+        self.assertIsNone(got["plain"])
+
     def test_erase_with_the_mouse(self):
         # On a sheet: Erase takes the strokes the mouse drags over, whole, and Undo brings them back.
         self.open_viewer()
@@ -1931,11 +2076,11 @@ class ViewerInFirefox(unittest.TestCase):
               for (let i = 1; i <= 10; i++) send('pointermove', { x: a.x + (b.x - a.x) * i / 10, y: a.y + (b.y - a.y) * i / 10 });
               send('pointerup', b);
             };
-            document.getElementById('tpv-sketch').click();
+            document.querySelector('[data-tool=pen]').click();
             drag(p(0.3, 0.3), p(0.7, 0.3));
             drag(p(0.3, 0.7), p(0.7, 0.7));
-            document.getElementById('tpv-erase').click();
-            const pressed = ['tpv-sketch', 'tpv-erase'].map((id) => document.getElementById(id).getAttribute('aria-pressed'));
+            document.querySelector('[data-tool=erase]').click();
+            const pressed = ['pen', 'erase'].map((tool) => document.querySelector(`[data-tool=${tool}]`).getAttribute('aria-pressed'));
             const turn = t.camera.quaternion.toArray();
             drag(p(0.5, 0.2), p(0.5, 0.4));
             const still = t.camera.quaternion.toArray().every((v, i) => v === turn[i]);

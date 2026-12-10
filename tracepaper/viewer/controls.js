@@ -3,21 +3,22 @@
 // CADTrackballControls and Controls, MIT, by Bernhard Walter). Panning is as on the
 // drawings, though, for people who don't know CAD programs.
 //
-// - Left drag rotates as if the model sat in a ball filling most of the view: grab
+// - Right drag rotates as if the model sat in a ball filling most of the view: grab
 //   it near the middle to tip it over, near the edge to turn it about the line of
 //   sight. The camera keeps no fixed "up", so nothing ties it to a vertical axis.
 //   With Ctrl only up/down movements count, with Alt only sideways ones.
-// - Right or middle drag, or Shift or Space (space) + left drag, pans: the model
-//   follows the pointer.
+// - Middle drag, or Shift or Space (space) + left drag, pans: the model follows the
+//   pointer. So does the left button alone while the page's Pan tool is on (leftPans).
+// - Otherwise the left button alone is the page's, for its pen and eraser: it never
+//   turns or moves the view.
 // - The wheel zooms about the middle of the view, so the point everything rotates
 //   about (target) stays put.
 //
 // The camera is orthographic. Its orientation is camera.quaternion, which these
 // controls turn directly; position is target plus the turned eye vector.
 //
-// While the page draws (drawing), the left button is the page's, and Shift or Space +
-// left drag still pans. mayRotate() is asked before a drag turns the view; a page with ink
-// on the view says no until the ink is gone.
+// mayRotate() is asked before a drag turns the view; a page with ink on the view says no
+// until the ink is gone.
 import * as THREE from 'three';
 
 const RADIUS = 0.9; // of the ball, in half widths and half heights of the view
@@ -34,8 +35,8 @@ export class CadControls extends THREE.EventDispatcher {
     this.element = element;
     this.target = new THREE.Vector3();
     this.drag = null; // { mode, id, x, y, sideways, upDown } while a button is down
-    this.drawing = false;
     this.space = false; // Space held: the left button pans
+    this.leftPans = false; // the page's Pan tool: the same
     this.mayRotate = () => true;
     element.style.touchAction = 'none';
     element.addEventListener('pointerdown', (e) => this.down(e));
@@ -48,8 +49,8 @@ export class CadControls extends THREE.EventDispatcher {
 
   down(e) {
     if (this.drag || (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32))) return; // a pen's eraser end
-    const mode = e.button === 1 || e.button === 2 || (e.button === 0 && (e.shiftKey || this.space)) ? MOVE
-      : e.button === 0 && !this.drawing ? ROTATE : null;
+    const mode = e.button === 1 || (e.button === 0 && (e.shiftKey || this.space || this.leftPans)) ? MOVE
+      : e.button === 2 ? ROTATE : null;
     if (!mode || (mode === ROTATE && !this.mayRotate())) return;
     e.preventDefault();
     try { this.element.setPointerCapture(e.pointerId); } catch { /* not an active pointer */ }

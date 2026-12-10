@@ -11,21 +11,14 @@
   <a class="tpv-home" href="/" title="All views in this project" aria-label="All views"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 2.5l5.5 5M4 6.5v7h3v-4h2v4h3v-7"/></svg></a>
   <select id="tpv-sheet" aria-label="View"></select>
   <div class="tpv-group" role="group" aria-label="Tool">
-    <button data-tool="move" title="Move labels, pan (V)">Move</button>
+    <button data-tool="pan" title="Pan: the left button moves the sheet (H)">Pan</button>
     <button data-tool="pen" title="Pen (P)">Pen</button>
-    <button data-tool="erase" title="Erase whole strokes (X)">Erase</button>
-    <button data-tool="measure" title="Measure distances and angles, snapping to what is drawn (R); right-click or Esc starts again">Measure</button>
+    <button data-tool="erase" title="Erase whole strokes with the mouse (X)">Erase</button>
   </div>
   <div class="tpv-group" id="tpv-swatches" role="group" aria-label="Ink colour"></div>
   <div class="tpv-group">
     <button id="tpv-undo" class="tpv-icon" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 5.2A5 5 0 1 1 3 9"/><path d="M3.6 1.8v3.8h3.8"/></svg></button>
     <button id="tpv-clear" title="Remove all ink">Clear</button>
-    <button id="tpv-fit" title="Fit the sheet (F)">Fit</button>
-  </div>
-  <div class="tpv-group" role="group" aria-label="Dimension text">
-    <button id="tpv-text-smaller" title="Smaller text in the dimensions and symbols; this browser remembers it for the view">A−</button>
-    <span id="tpv-text" class="tpv-text-size"></span>
-    <button id="tpv-text-larger" title="Larger text in the dimensions and symbols; this browser remembers it for the view">A+</button>
   </div>
   <div class="tpv-end">
     <button id="tpv-pen-button" hidden>Connect reMarkable</button>
@@ -41,9 +34,16 @@
         <g id="tpv-host"></g>
       </g>
       <circle id="tpv-pen-cursor" r="4" visibility="hidden"/>
-      <rect id="tpv-pick-box" rx="3" visibility="hidden"/>
     </svg>
     <div id="tpv-empty" class="tpv-empty">Loading…</div>
+    <!-- How the view looks, in the bottom left as on the 3D page; the toolbar is for sketching. -->
+    <div class="tpv-group tpv-viewtools" id="tpv-viewtools" role="group" aria-label="View">
+      <button id="tpv-fit" class="tpv-icon" title="Fit the sheet (F)" aria-label="Fit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/><rect x="5.5" y="5.5" width="5" height="5"/></svg></button>
+      <span class="tpv-rule"></span>
+      <button id="tpv-text-smaller" title="Smaller text in the dimensions and symbols; this browser remembers it for the view">A−</button>
+      <span id="tpv-text" class="tpv-text-size"></span>
+      <button id="tpv-text-larger" title="Larger text in the dimensions and symbols; this browser remembers it for the view">A+</button>
+    </div>
     <div id="tpv-coords" class="tpv-coords"></div>
     <div id="tpv-toast" class="tpv-toast" role="status" hidden></div>
   </div>
@@ -57,8 +57,8 @@
     <h2 class="tpv-section" id="tpv-fields-head" hidden>Fields</h2>
     <div id="tpv-fields" class="tpv-frames"></div>
     <div class="tpv-help">
-      <p><kbd>P</kbd> pen · <kbd>V</kbd> move labels · <kbd>F</kbd> fit · <kbd>1</kbd>–<kbd>4</kbd> colour ·
-        <kbd>I</kbd> pick a colour from the sheet · <kbd>5</kbd> the picked colour · <kbd>R</kbd> measure</p>
+      <p><kbd>H</kbd> pan · <kbd>P</kbd> pen · <kbd>X</kbd> erase · <kbd>Esc</kbd> neither: drag a label to move it · <kbd>F</kbd> fit · <kbd>1</kbd>–<kbd>4</kbd> colour ·
+        <kbd>I</kbd> pick a colour from the sheet · <kbd>5</kbd> the picked colour</p>
       <p>Scroll to zoom. Pan with the right or middle button, <kbd>Shift</kbd> or <kbd>Space</kbd>&nbsp;+&nbsp;drag, or a finger.</p>
       <p>Save writes <code>&lt;sheet&gt;.sketch.svg</code> next to the sheet. Then tell the AI what you drew.</p>
     </div>

@@ -13,22 +13,11 @@
 <header class="tpv-bar" id="tpv-bar">
   <a class="tpv-home" href="/" title="All views in this project" aria-label="All views"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 2.5l5.5 5M4 6.5v7h3v-4h2v4h3v-7"/></svg></a>
   <select id="tpv-view" aria-label="View"></select>
-  <div class="tpv-group" role="group" aria-label="Look from">
-    <button data-look="iso" title="Isometric (0)">Iso</button>
-    <button data-look="top" title="From above (7)">Top</button>
-    <button data-look="front" title="From the front (1)">Front</button>
-    <button data-look="right" title="From the right (3)">Right</button>
-  </div>
-  <div class="tpv-group">
-    <button id="tpv-fit" title="Fit the model, keeping the direction (F)">Fit</button>
-    <button id="tpv-edges" aria-pressed="true" title="Show the edges (E)">Edges</button>
-    <button id="tpv-transparent" aria-pressed="false" title="See through every face (T)">Transparent</button>
-    <button id="tpv-perspective" aria-pressed="false">Perspective</button>
-  </div>
-  <div class="tpv-group">
-    <button id="tpv-sketch" aria-pressed="false"
-            title="Sketch over the view (P). While there is ink the view can't turn, only pan and zoom.">Sketch</button>
-    <button id="tpv-erase" aria-pressed="false" title="Erase whole strokes with the mouse (X)">Erase</button>
+  <div class="tpv-group" role="group" aria-label="Tool">
+    <button data-tool="pan" aria-pressed="false" title="Pan: the left button moves the view (H)">Pan</button>
+    <button data-tool="pen" aria-pressed="false"
+            title="Pen: sketch over the view (P). While there is ink the view can't turn, only pan and zoom.">Pen</button>
+    <button data-tool="erase" aria-pressed="false" title="Erase whole strokes with the mouse (X)">Erase</button>
   </div>
   <div class="tpv-group" id="tpv-swatches" role="group" aria-label="Ink colour"></div>
   <div class="tpv-group">
@@ -50,8 +39,22 @@
     </svg>
     <svg class="tpv-overlay" xmlns="http://www.w3.org/2000/svg"><circle id="tpv-pen-cursor" r="4" visibility="hidden"/></svg>
     <div id="tpv-empty" class="tpv-empty">Loading…</div>
-    <svg id="tpv-axes" class="tpv-axes" viewBox="-45 -45 90 90" aria-label="Axes"></svg>
-    <div class="tpv-coords" id="tpv-hint">Drag to rotate · right-drag to pan · scroll to zoom</div>
+    <!-- The view cube (viewcube.js): click a face, an edge or a corner to look from there. Beside
+         it, everything else about how the view looks: Fit, a quarter turn about the line of sight
+         either way, Edges, Transparent and Perspective. The toolbar is for sketching. -->
+    <svg id="tpv-axes" class="tpv-axes" viewBox="-78 -78 156 156" role="group" aria-label="Look from">
+      <g id="tpv-cube"></g>
+    </svg>
+    <div class="tpv-group tpv-viewtools" id="tpv-viewtools" role="group" aria-label="View">
+      <button id="tpv-fit" class="tpv-icon" title="Fit the model, keeping the direction (F)" aria-label="Fit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/><rect x="5.5" y="5.5" width="5" height="5"/></svg></button>
+      <button data-roll="-1" class="tpv-icon" title="Turn the view a quarter counter-clockwise" aria-label="Turn counter-clockwise"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 5.2A5 5 0 1 1 3 9"/><path d="M3.6 1.8v3.8h3.8"/></svg></button>
+      <button data-roll="1" class="tpv-icon" title="Turn the view a quarter clockwise" aria-label="Turn clockwise"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.8 5.2A5 5 0 1 0 13 9"/><path d="M12.4 1.8v3.8H8.6"/></svg></button>
+      <span class="tpv-rule"></span>
+      <button id="tpv-edges" class="tpv-icon" aria-pressed="true" title="Show the edges (E)" aria-label="Edges"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM8 8v6.2M8 8 2.5 5M8 8l5.5-3"/></svg></button>
+      <button id="tpv-transparent" class="tpv-icon" aria-pressed="false" title="See through every face (T)" aria-label="Transparent"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="8.5" height="8.5"/><rect x="5.5" y="5.5" width="8.5" height="8.5"/></svg></button>
+      <button id="tpv-perspective" class="tpv-icon" aria-pressed="false" aria-label="Perspective"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5 9 5v6l-7.5 1.5zM9 5l5.5 1.2v3.6L9 11"/></svg></button>
+    </div>
+    <div class="tpv-coords" id="tpv-hint"></div>
     <div id="tpv-toast" class="tpv-toast" role="status" hidden></div>
   </div>
   <aside class="tpv-panel">
