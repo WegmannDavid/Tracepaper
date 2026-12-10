@@ -58,7 +58,7 @@ tracepaper view build                           # the build folder, or a single 
 | `I`, then click | pick the ink colour from something on the sheet, or from a part in a 3D view; on a sheet `5` selects it again later |
 | scroll | zoom |
 | middle drag, `Shift` or `Space` + drag, the left button with **Pan** on, one finger | pan |
-| right drag | pan on a drawing; rotate a 3D view |
+| right drag | rotate a 3D view; nothing on a drawing |
 | two fingers | pinch zoom |
 | `F` | fit the sheet |
 | `Ctrl+Z` / `Ctrl+S` | undo / save |

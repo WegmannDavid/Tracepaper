@@ -1854,8 +1854,8 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual(got["undone"], [30, 0.5, None])
 
     def test_panning(self):
-        # The right or middle button, or Shift or Space with the left, pans, whatever the tool
-        # (in the 3D view the right button turns the model instead); in Measure a right click that doesn't drag starts again.
+        # The middle button, or Shift or Space with the left, pans, whatever the tool. The right
+        # button doesn't (in the 3D view it turns the model); in Measure a right click starts again.
         self.open_viewer("tree.svg")
         got = self.m.run("""
             const drag = (button, from, to, keys = {}) => {
@@ -1876,9 +1876,10 @@ class ViewerInFirefox(unittest.TestCase):
             const out = {};
             for (const tool of ['move', 'pen', 'measure']) {
               tp.setTool(tool);
-              out[tool] = { right: panned(2), middle: panned(1), shift: panned(0, { shiftKey: true }), space: panned(0, {}, true) };
+              out[tool] = { middle: panned(1), shift: panned(0, { shiftKey: true }), space: panned(0, {}, true) };
             }
             out.ink = tp.state.ink.children.length;
+            out.right = panned(2);
             tp.setTool('move');
             out.left = panned(0);  // the left button alone doesn't move the sheet
             document.querySelector('[data-tool=pan]').click();
@@ -1887,8 +1888,7 @@ class ViewerInFirefox(unittest.TestCase):
             const pick = (x, y) => { const p = screen(tp.state.ref, x, y); tp.measure.pick(p.x, p.y); };
             pick(0, 0); pick(40, 0);
             const p = screen(tp.state.ref, 20, 10);
-            drag(2, p, { x: p.x + 30, y: p.y });
-            out.keptByDrag = tp.measure.picks.length;
+            out.picked = tp.measure.picks.length;
             drag(2, p, { x: p.x + 1, y: p.y });
             out.clearedByClick = tp.measure.picks.length;
             tp.setTool('move');
@@ -1900,7 +1900,8 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual(got["ink"], 0)
         self.assertEqual(got["left"], [0, 0, 1])
         self.assertEqual(got["panTool"], [[30, 20, 1], "pan"])
-        self.assertEqual((got["keptByDrag"], got["clearedByClick"]), (2, 0))
+        self.assertEqual(got["right"], [0, 0, 1])
+        self.assertEqual((got["picked"], got["clearedByClick"]), (2, 0))
 
     def test_plot(self):
         # A plot is drawn as a sheet: its series are nodes of the tree, the pointer reads the
