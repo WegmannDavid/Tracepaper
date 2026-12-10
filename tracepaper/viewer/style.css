@@ -164,22 +164,23 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
   pointer-events: none;
 }
 
+/* What is under the pointer (coordinates, a value, a colour to pick): beside the view's controls. */
 .tpv-coords {
   position: absolute;
-  left: 12px;
-  bottom: 10px;
+  left: 204px;
+  bottom: 14px;
   font: 12px ui-monospace, "DejaVu Sans Mono", monospace;
   color: var(--muted);
   pointer-events: none;
   white-space: pre;
 }
 
-/* The 3D view's cube and axes, above its hint line. Only the cube takes the mouse: round it,
+/* The 3D view's cube and axes, above its row of view controls. Only the cube takes the mouse: round it,
    the view below does. */
 .tpv-axes {
   position: absolute;
-  left: 4px;
-  bottom: 26px;
+  left: 12px;
+  bottom: 40px;
   width: 156px;
   height: 156px;
   overflow: visible;
@@ -193,12 +194,16 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
 .tpv-axes [data-dir].hot { fill: #b9d0fb; }
 .tpv-cube-face { fill: none; stroke: #6b6f76; stroke-width: 1; stroke-linejoin: round; }
 .tpv-cube-name { font: 600 12px system-ui, sans-serif; fill: #454a52; }
-/* The view's controls, in the bottom left of both pages, above the line of coordinates or
-   hints: on a drawing, Fit and the dimensions' text size; in 3D, beside the cube, Fit, a quarter
-   turn either way, then Edges, Transparent and Perspective. */
+/* The view's controls, in the bottom left corner of both pages, in the same place on both,
+   Fit first: on a drawing, Fit and the dimensions' text size; in
+   3D, under the cube, Fit, then Edges, Transparent and Perspective. */
 .tpv-rule { width: 1px; margin: 4px 3px; background: var(--line); }
-.tpv-axes ~ .tpv-viewtools { left: 164px; }
-.tpv-viewtools { position: absolute; left: 8px; bottom: 30px; background: color-mix(in srgb, var(--well) 85%, transparent); }
+/* The quarter turns: two short arrows curving round the cube, clear of where the axes' letters reach. */
+.tpv-roll { cursor: pointer; }
+.tpv-roll path { fill: none; stroke: #9a9ea6; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tpv-roll .tpv-roll-hit { stroke: transparent; stroke-width: 18; pointer-events: stroke; }
+.tpv-roll:hover path:not(.tpv-roll-hit) { stroke: var(--text); stroke-width: 2.5; }
+.tpv-viewtools { position: absolute; left: 8px; bottom: 8px; background: color-mix(in srgb, var(--well) 85%, transparent); }
 .tpv-axes line.tpv-cube-behind { stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.45; }
 
 .tpv-toast {

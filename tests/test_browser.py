@@ -787,7 +787,7 @@ class ViewerInFirefox(unittest.TestCase):
             click('0,1,0');
             seen.back = from();
             // The arrows beside it turn the view a quarter about the line of sight.
-            const turn = (by) => document.querySelector(`[data-roll="${by}"]`).click();
+            const turn = (by) => document.querySelector(`[data-roll="${by}"] .tpv-roll-hit`).dispatchEvent(new MouseEvent('click', { bubbles: true }));
             t.frame(t.LOOKS.front);
             turn(1);
             seen.clockwise = from();

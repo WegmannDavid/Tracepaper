@@ -625,13 +625,7 @@ function updateStatus() {
   ui.perspective.disabled = sketching();
   ui.perspective.title = ui.perspective.disabled ? 'Sketching is done in the orthographic view'
     : 'Draw with perspective, as a camera sees it, instead of orthographic (O)';
-  const rest = 'middle-drag to pan · scroll to zoom';
-  ui.hint.textContent = state.drawing ? `Drag to draw · ${rest}`
-    : state.erasing ? `Drag over strokes to erase them · ${rest}`
-    : state.picking ? `Click a part to ink in its colour · ${rest}`
-    : controls.leftPans ? 'Drag to pan · right-drag to rotate · scroll to zoom'
-    : ink.empty ? `Right-drag to rotate · ${rest}`
-    : `Turning the view wipes the ink · ${rest}`;
+  if (!state.picking) ui.hint.textContent = ''; // the line under the view's controls: only what the colour picker is over
 }
 
 async function poll() {
@@ -859,8 +853,7 @@ function onPointerDown(e) {
 function onPointerMove(e) {
   if (state.picking && !gesture) { // what a click would pick, as a drawing's coordinates line says it
     const hit = partAt(e.clientX, e.clientY);
-    if (hit) ui.hint.textContent = `${hit.color}  ${hit.from}`;
-    else updateStatus();
+    ui.hint.textContent = hit ? `${hit.color}  ${hit.from}` : '';
     return;
   }
   if (gesture?.id !== e.pointerId) return;
@@ -1059,7 +1052,7 @@ function renderScreen() {
 // ---- Wiring
 
 ui.fit.addEventListener('click', () => frame(null));
-for (const b of document.querySelectorAll('[data-roll]')) b.addEventListener('click', () => roll(+b.dataset.roll));
+for (const b of document.querySelectorAll('[data-roll]')) b.addEventListener('click', () => { roll(+b.dataset.roll); b.blur(); });
 ui.edges.addEventListener('click', () => showEdges(!edges?.shown));
 ui.transparent.addEventListener('click', () => setTransparent(!state.transparent));
 ui.perspective.addEventListener('click', () => setPerspective(!state.perspective));

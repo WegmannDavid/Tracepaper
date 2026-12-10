@@ -39,16 +39,18 @@
     </svg>
     <svg class="tpv-overlay" xmlns="http://www.w3.org/2000/svg"><circle id="tpv-pen-cursor" r="4" visibility="hidden"/></svg>
     <div id="tpv-empty" class="tpv-empty">Loading…</div>
-    <!-- The view cube (viewcube.js): click a face, an edge or a corner to look from there. Beside
-         it, everything else about how the view looks: Fit, a quarter turn about the line of sight
-         either way, Edges, Transparent and Perspective. The toolbar is for sketching. -->
+    <!-- The view cube (viewcube.js): click a face, an edge or a corner to look from there. Under
+         it, where a drawing has its own, everything else about how the view looks: Fit, Edges, Transparent and Perspective.
+         The toolbar is for sketching. -->
     <svg id="tpv-axes" class="tpv-axes" viewBox="-78 -78 156 156" role="group" aria-label="Look from">
       <g id="tpv-cube"></g>
+      <!-- Two short arrows round the cube, from 11 o'clock to 10 and from 1 to 2: the view turned a
+           quarter about the line of sight, counter-clockwise or clockwise. Outside where the axes' letters reach. -->
+      <g class="tpv-roll" data-roll="-1" role="button" aria-label="Turn the view a quarter counter-clockwise"><title>Turn the view a quarter counter-clockwise</title><path class="tpv-roll-hit" d="M-41.0 -71.0A82 82 0 0 0 -71.0 -41.0"/><path d="M-41.0 -71.0A82 82 0 0 0 -71.0 -41.0"/><path d="M-63.1 -45.2L-71.0 -41.0L-71.3 -50.0"/></g>
+      <g class="tpv-roll" data-roll="1" role="button" aria-label="Turn the view a quarter clockwise"><title>Turn the view a quarter clockwise</title><path class="tpv-roll-hit" d="M41.0 -71.0A82 82 0 0 1 71.0 -41.0"/><path d="M41.0 -71.0A82 82 0 0 1 71.0 -41.0"/><path d="M71.3 -50.0L71.0 -41.0L63.1 -45.2"/></g>
     </svg>
     <div class="tpv-group tpv-viewtools" id="tpv-viewtools" role="group" aria-label="View">
       <button id="tpv-fit" class="tpv-icon" title="Fit the model, keeping the direction (F)" aria-label="Fit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/><rect x="5.5" y="5.5" width="5" height="5"/></svg></button>
-      <button data-roll="-1" class="tpv-icon" title="Turn the view a quarter counter-clockwise" aria-label="Turn counter-clockwise"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 5.2A5 5 0 1 1 3 9"/><path d="M3.6 1.8v3.8h3.8"/></svg></button>
-      <button data-roll="1" class="tpv-icon" title="Turn the view a quarter clockwise" aria-label="Turn clockwise"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.8 5.2A5 5 0 1 0 13 9"/><path d="M12.4 1.8v3.8H8.6"/></svg></button>
       <span class="tpv-rule"></span>
       <button id="tpv-edges" class="tpv-icon" aria-pressed="true" title="Show the edges (E)" aria-label="Edges"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM8 8v6.2M8 8 2.5 5M8 8l5.5-3"/></svg></button>
       <button id="tpv-transparent" class="tpv-icon" aria-pressed="false" title="See through every face (T)" aria-label="Transparent"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="8.5" height="8.5"/><rect x="5.5" y="5.5" width="8.5" height="8.5"/></svg></button>
