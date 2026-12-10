@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Example: a small cabinet whose views have nested groups, for the viewer's tree.
+"""Example: a small cabinet as a scene (SPEC.md §2), with two doors, each on a slider.
 
-Writes cabinet.glb (the assembly in 3D, door hidden at first) and section-A.svg
-(a vertical cut through its middle) next to this file. Both views name the parts
-the same way: Carcass / top, Shelves / shelf 1, Door / door panel, ...
+Writes cabinet.step (the assembly, exact, with nested groups for the viewer's tree:
+Carcass / top, Shelves / shelf 1, Doors / left door / panel, ...) and cabinet.tp.json
+next to this file: two named sections with their dimensions, a vertical one through the
+left door and a plan through the handles, and a slider for each door that swings it open.
 Needs CadQuery.
 """
 import sys
@@ -13,8 +14,7 @@ import cadquery as cq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # run from a checkout without installing
 
-import tracepaper.model  # noqa: E402
-from tracepaper.sheet import HATCH, PathBuilder, Sheet  # noqa: E402
+from tracepaper.views import save_scene  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SOURCE = "examples/cabinet/make_views.py"
@@ -26,8 +26,11 @@ T = 18                      # board thickness
 BACK = 6                    # back panel, behind the carcass
 SHELVES = (270, 530)        # height of each shelf's underside
 SHELF_DEPTH = D - 20        # shelves stop short of the back
-GAP = 2                     # around the door
+GAP = 2                     # around each door, and between the two
 HINGES = (100, 660)         # height of each hinge's underside
+OPEN = 110                  # how far the doors swing, in degrees
+SECTION_X = W / 4           # section A-A: through the left door
+PLAN_Z = H / 2              # the plan: through the handles
 
 BIRCH, SHELF, HARDBOARD = cq.Color(0.86, 0.74, 0.55), cq.Color(0.9, 0.82, 0.66), cq.Color(0.55, 0.5, 0.45)
 PAINT, STEEL = cq.Color(0.25, 0.42, 0.55), cq.Color(0.7, 0.72, 0.75)
@@ -54,15 +57,25 @@ def assembly() -> cq.Assembly:
 
     cabinet.add(box(0, D, 0, W, D + BACK, H), name="back panel", color=HARDBOARD)
 
-    door = cq.Assembly(name="Door")
-    door.add(box(GAP, -T - GAP, GAP, W - GAP, -GAP, H - GAP), name="door panel", color=PAINT)
-    door.add(box(W - 70, -T - GAP - 25, H / 2 - 60, W - 58, -T - GAP, H / 2 + 60), name="handle", color=STEEL)
-    cabinet.add(door)
+    # The doors lie on the carcass's front, closed. Each swings about its outer front edge
+    # (MOVES below), so it clears the carcass at every opening.
+    doors = cq.Assembly(name="Doors")
+    y0, y1 = -T - GAP, -GAP
+    for name, x0, x1, handle_x in (("left door", GAP, W / 2 - GAP / 2, W / 2 - 40),
+                                   ("right door", W / 2 + GAP / 2, W - GAP, W / 2 + 28)):
+        door = cq.Assembly(name=name)
+        door.add(box(x0, y0, GAP, x1, y1, H - GAP), name="panel", color=PAINT)
+        door.add(box(handle_x, y0 - 25, H / 2 - 60, handle_x + 12, y0, H / 2 + 60), name="handle", color=STEEL)
+        doors.add(door)
+    cabinet.add(doors)
 
     hardware = cq.Assembly(name="Hardware")
     hinges = cq.Assembly(name="Hinges")
-    for i, z in enumerate(HINGES, 1):
-        hinges.add(box(T, 0, z, T + 12, 35, z + 40), name=f"hinge {i}", color=STEEL)
+    n = 0
+    for x0 in (T, W - T - 12):  # on the inside of each side
+        for z in HINGES:
+            n += 1
+            hinges.add(box(x0, 0, z, x0 + 12, 35, z + 40), name=f"hinge {n}", color=STEEL)
     screws = cq.Assembly(name="Screws")
     n = 0
     for z in SHELVES:
@@ -77,48 +90,46 @@ def assembly() -> cq.Assembly:
     return cabinet
 
 
-def rect(y0, z0, y1, z1) -> PathBuilder:
-    return PathBuilder().move(y0, z0).line(y1, z0).line(y1, z1).line(y0, z1).close()
+def linear(id, p1, p2, dir, offset, source, **more) -> dict:
+    return {"id": id, "dim": "linear", "type": "distance", "p1": list(p1), "p2": list(p2), "dir": dir,
+            "offset": offset, "source": source, **more}
 
 
-def cut(layer, name: str, y0, z0, y1, z1):
-    """A part cut by the section: its own group, hatched and outlined."""
-    part = layer.sublayer(name)
-    slug = name.replace(" ", "-")
-    part.path(f"{slug}-cut", rect(y0, z0, y1, z1), fill=HATCH, stroke="none")
-    part.path(slug, rect(y0, z0, y1, z1), source=name)
-
-
-def section_a() -> Sheet:
-    """Cut at x = W/2, seen from the right: sheet (x, y) is model (y, z), the front on the left."""
-    sheet = Sheet("Cabinet, section A-A", source=SOURCE, pipeline="python", regenerate=REGENERATE,
-                  kind="section", origin=(W / 2, 0, 0), normal=(1, 0, 0), xdir=(0, 1, 0), font_size=14,
-                  margin=30)
-    carcass = sheet.layer("Carcass")
-    carcass.sublayer("left side", style="thin").path("left-side", rect(0, 0, D, H), source="left side, beyond the cut")
-    cut(carcass, "top", 0, H - T, D, H)
-    cut(carcass, "bottom", 0, 0, D, T)
-    shelves = sheet.layer("Shelves")
-    for i, z in enumerate(SHELVES, 1):
-        cut(shelves, f"shelf {i}", 0, z, SHELF_DEPTH, z + T)
-    back = sheet.layer("back panel")
-    back.path("back-panel-cut", rect(D, 0, D + BACK, H), fill=HATCH, stroke="none")
-    back.path("back-panel", rect(D, 0, D + BACK, H), source="back panel")
-    door = sheet.layer("Door", visible=False)  # as in the model: hidden at first
-    cut(door, "door panel", -T - GAP, GAP, -GAP, H - GAP)
-
-    dims = sheet.layer("Dimensions")
-    overall = dims.sublayer("Overall")
-    overall.linear("d-height", (0, 0), (0, H), str(H), dir="y", offset=50, value=H)
-    overall.linear("d-depth", (0, H), (D, H), str(D), dir="x", offset=40, value=D)
-    heights = dims.sublayer("Shelves")
-    for i, z in enumerate(SHELVES, 1):
-        heights.linear(f"d-shelf-{i}", (D + BACK, 0), (D + BACK, z), str(z), dir="y", offset=-40 * i, value=z)
-    door_dims = dims.sublayer("Door", visible=False)
-    door_dims.linear("d-door", (-T - GAP, H - GAP), (-GAP, H - GAP), str(T), dir="x", offset=60, value=T)
-    return sheet
+def meta() -> dict:
+    """The scene's .tp.json: where it comes from, the doors' sliders, and the named views."""
+    front = -T - GAP  # the doors' outer face, closed
+    return {
+        "title": "Cabinet",
+        "source": SOURCE,
+        "pipeline": "CadQuery",
+        "regenerate": REGENERATE,
+        "sliders": [{"name": "left", "unit": "°", "range": [0, OPEN]},
+                    {"name": "right", "unit": "°", "range": [0, OPEN]}],
+        "moves": [  # seen from above, the left door swings clockwise and the right one counter-clockwise
+            {"node": "Doors / left door", "turn": {"axis": [0, 0, -1], "through": [GAP, front, 0], "by": "left"}},
+            {"node": "Doors / right door",
+             "turn": {"axis": [0, 0, 1], "through": [W - GAP, front, 0], "by": "right"}},
+        ],
+        "views": [
+            # Seen from the right: the drawing's (x, y) is the model's (y, z), the front on the left.
+            {"name": "section-a", "title": "section A-A", "kind": "section",
+             "origin": [SECTION_X, 0, 0], "normal": [1, 0, 0], "xdir": [0, 1, 0],
+             "annotations": [
+                 linear("d-height", (0, 0), (0, H), "y", 90, "H", value=H),
+                 linear("d-depth", (0, H), (D, H), "x", 50, "D", value=D),
+                 *(linear(f"d-shelf-{i}", (D + BACK, 0), (D + BACK, z), "y", -50 * i, f"SHELVES[{i - 1}]", value=z)
+                   for i, z in enumerate(SHELVES, 1)),
+             ]},
+            # Seen from above: the drawing's (x, y) is the model's.
+            {"name": "plan", "title": "plan, through the handles", "kind": "section",
+             "origin": [0, 0, PLAN_Z], "normal": [0, 0, 1], "xdir": [1, 0, 0],
+             "annotations": [
+                 linear("d-width", (0, D + BACK), (W, D + BACK), "x", 50, "W", value=W),
+                 linear("d-plan-depth", (W, 0), (W, D), "y", -50, "D", value=D),
+             ]},
+        ],
+    }
 
 
 if __name__ == "__main__":
-    print(section_a().save(HERE / "section-A.svg"))
-    print(tracepaper.model.export(assembly(), HERE / "cabinet.glb", hidden=["Door"]))
+    print(save_scene(assembly(), HERE / "cabinet.step", meta()))

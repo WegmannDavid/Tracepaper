@@ -1,0 +1,206 @@
+{
+  "title": "Cabinet",
+  "source": "examples/cabinet/make_views.py",
+  "pipeline": "CadQuery",
+  "regenerate": "python3 examples/cabinet/make_views.py",
+  "sliders": [
+    {
+      "name": "left",
+      "unit": "\u00b0",
+      "range": [
+        0,
+        110
+      ]
+    },
+    {
+      "name": "right",
+      "unit": "\u00b0",
+      "range": [
+        0,
+        110
+      ]
+    }
+  ],
+  "moves": [
+    {
+      "node": "Doors / left door",
+      "turn": {
+        "axis": [
+          0,
+          0,
+          -1
+        ],
+        "through": [
+          2,
+          -20,
+          0
+        ],
+        "by": "left"
+      }
+    },
+    {
+      "node": "Doors / right door",
+      "turn": {
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "through": [
+          598,
+          -20,
+          0
+        ],
+        "by": "right"
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "section-a",
+      "title": "section A-A",
+      "kind": "section",
+      "origin": [
+        150.0,
+        0,
+        0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "xdir": [
+        0,
+        1,
+        0
+      ],
+      "annotations": [
+        {
+          "id": "d-height",
+          "dim": "linear",
+          "type": "distance",
+          "p1": [
+            0,
+            0
+          ],
+          "p2": [
+            0,
+            800
+          ],
+          "dir": "y",
+          "offset": 90,
+          "source": "H",
+          "value": 800
+        },
+        {
+          "id": "d-depth",
+          "dim": "linear",
+          "type": "distance",
+          "p1": [
+            0,
+            800
+          ],
+          "p2": [
+            350,
+            800
+          ],
+          "dir": "x",
+          "offset": 50,
+          "source": "D",
+          "value": 350
+        },
+        {
+          "id": "d-shelf-1",
+          "dim": "linear",
+          "type": "distance",
+          "p1": [
+            356,
+            0
+          ],
+          "p2": [
+            356,
+            270
+          ],
+          "dir": "y",
+          "offset": -50,
+          "source": "SHELVES[0]",
+          "value": 270
+        },
+        {
+          "id": "d-shelf-2",
+          "dim": "linear",
+          "type": "distance",
+          "p1": [
+            356,
+            0
+          ],
+          "p2": [
+            356,
+            530
+          ],
+          "dir": "y",
+          "offset": -100,
+          "source": "SHELVES[1]",
+          "value": 530
+        }
+      ]
+    },
+    {
+      "name": "plan",
+      "title": "plan, through the handles",
+      "kind": "section",
+      "origin": [
+        0,
+        0,
+        400.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "xdir": [
+        1,
+        0,
+        0
+      ],
+      "annotations": [
+        {
+          "id": "d-width",
+          "dim": "linear",
+          "type": "distance",
+          "p1": [
+            0,
+            356
+          ],
+          "p2": [
+            600,
+            356
+          ],
+          "dir": "x",
+          "offset": 50,
+          "source": "W",
+          "value": 600
+        },
+        {
+          "id": "d-plan-depth",
+          "dim": "linear",
+          "type": "distance",
+          "p1": [
+            600,
+            0
+          ],
+          "p2": [
+            600,
+            350
+          ],
+          "dir": "y",
+          "offset": -50,
+          "source": "D",
+          "value": 350
+        }
+      ]
+    }
+  ]
+}
