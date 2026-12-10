@@ -7,6 +7,8 @@ name = "tracepaper"
 version = "0.1.0"
 description = "Layered SVG sheets an AI writes, and a viewer to sketch changes on them."
 readme = "README.md"
+license = { text = "All rights reserved" }
+authors = [{ name = "David Wegmann" }]
 requires-python = ">=3.9"
 
 [project.scripts]

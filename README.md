@@ -160,3 +160,7 @@ python3 -m unittest discover tests
 ```
 
 `test_sheet.py` checks that the Python writer and the viewer draw annotations identically; this needs `gjs`. `test_scene.py` checks sections, projections and drawings on the scenes in `tests/geometry`; this needs OCP. `test_browser.py` runs the viewer in headless Firefox. Each is skipped if its tool is missing.
+
+## Licence
+
+Copyright © 2026 David Wegmann. All rights reserved: see [LICENSE](LICENSE). The bundled three.js keeps its MIT licence.
