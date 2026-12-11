@@ -89,7 +89,7 @@ class PlateTest(unittest.TestCase):
         gltf = self.convert(write_3mf(self.dir / "p.3mf", [("left.stl", (50, 60, 5), 10, 1),
                                                            ("right.stl", (150, 60, 10), 20, 2),
                                                            ("left.stl", (50, 160, 5), 10, 1)]))
-        self.assertEqual([k for k, _ in M.tree(gltf)], ["Plate", "left", "right", "left (2)", "Build volume"])
+        self.assertEqual([k for k, _ in M.tree(gltf)], ["Plate", "Pieces", "Pieces / left", "Pieces / right", "Pieces / left (2)", "Build volume"])
         self.assertEqual(self.bounds(gltf, "left"), [45, 55, 0, 55, 65, 10])
         self.assertEqual(self.bounds(gltf, "right"), [140, 50, 0, 160, 70, 20])
         bed, excluded = sorted({p["material"] for p in self.primitives(gltf, "Plate")})

@@ -264,7 +264,13 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
 
 .tpv-layer { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
 .tpv-layer:hover { background: var(--well); }
-.tpv-node-name { flex: 1; min-width: 0; padding: 4px 6px 4px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tpv-node-name { flex: 1 1 auto; min-width: 0; padding: 4px 6px 4px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A node's note gives way before its name does, and neither squeezes what is before them. */
+.tpv-layer > button, .tpv-node-color { flex-shrink: 0; }
+.tpv-node-note {
+  flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 6px;
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
 .tpv-eye { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; flex: none; }
 .tpv-eye[data-visible="false"] { color: var(--muted); }
 /* A part's colour, before its name, as the OCP viewer shows it after. */
@@ -420,3 +426,15 @@ main.tpv-project { display: block; overflow: auto; }
 .tpv-measure-dot { stroke: #0f766e; stroke-width: 6; stroke-linecap: round; }
 .tpv-measure text { fill: #0f766e; stroke: #fff; stroke-width: 3; paint-order: stroke; font-weight: 600; }
 .tpv-field-note { margin-top: 2px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* A slicer project's G-code, in the panel: the file around the line being printed, and what it is. */
+.tpv-gcode-lines {
+  margin: 0; padding: 6px 8px; background: var(--well); border-radius: 4px; overflow: hidden;
+  font: 11px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--muted);
+}
+.tpv-gcode-lines span { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.tpv-gcode-lines span::before { content: attr(data-n); display: inline-block; width: 7ch; opacity: 0.6; }
+.tpv-gcode-lines .now { color: var(--text); font-weight: 600; }
+.tpv-gcode-lines:empty { display: none; }
+.tpv-gcode-note { margin: 0; font-size: 12px; color: var(--muted); }
+.tpv-gcode-note.stale { color: var(--warn); }

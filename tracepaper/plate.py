@@ -10,6 +10,7 @@ file from anything else shows its objects, without a plate. Standard library onl
 """
 from __future__ import annotations
 
+import glob
 import json
 import math
 import re
@@ -55,15 +56,46 @@ def to_glb(path: Union[str, Path]) -> bytes:
             ex0, ey0, ex1, ey1 = plate.excluded
             parts.append((_box(ex0, ey0, 0, ex1, ey1, EXCLUDED), COLORS["excluded"]))
         glb.node(plate.name, [f for mesh, colour in parts for f in glb.faces(*mesh, glb.material(colour))])
+    pieces = glb.group("Pieces") if layout.pieces else None
     for piece in layout.pieces:
         glb.node(piece.name, [f for positions, indices, colour in piece.meshes
-                              for f in glb.faces(positions, indices, glb.material(colour))])
+                              for f in glb.faces(positions, indices, glb.material(colour))], under=pieces)
     if layout.plates and layout.height:
         volumes = [_box(*p.area[:2], 0, *p.area[2:], layout.height) for p in layout.plates]
         glb.node("Build volume", [f for mesh in volumes
                                   for f in glb.faces(*mesh, glb.material(COLORS["volume"], VOLUME_OPACITY))],
                  hidden=True)
     return glb.bytes()
+
+
+GCODE = re.compile(r"\.plate_(\d+)\.gcode$")  # after the project's whole name: print.3mf.plate_1.gcode
+
+
+def gcode_files(path: Union[str, Path]) -> list:
+    """The G-code files beside the slicer project at path, [(plate number from 1, file)] in the
+    plates' order: a trial slice of each plate, as the slicer wrote it (SPEC.md §2.9)."""
+    path = Path(path)
+    found = []
+    for f in path.parent.glob(f"{glob.escape(path.name)}.plate_*.gcode"):
+        m = GCODE.fullmatch(f.name[len(path.name):])
+        if m and f.is_file():
+            found.append((int(m[1]), f))
+    return sorted(found)
+
+
+def origins(path: Union[str, Path]) -> list:
+    """Where each plate's own origin is among the project's plates, [(x, y)] in mm: what to add
+    to a plate's G-code, which counts from its own plate. Raises ValueError as read does."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            bed = _bounds(_points(_json(zf, "Metadata/project_settings.config").get("printable_area")))
+            count = _slicer_objects(zf)[1]
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, TypeError) as e:
+        raise ValueError(f"{Path(path).name} is not a 3MF file this viewer can read: {e}") from e
+    if not bed:
+        return [(0.0, 0.0)]
+    cols, w, h = _columns(count), bed[2] - bed[0], bed[3] - bed[1]
+    return [((i % cols) * w * (1 + PLATE_GAP), -(i // cols) * h * (1 + PLATE_GAP)) for i in range(count)]
 
 
 @dataclass
@@ -550,13 +582,20 @@ class _Glb:
                           "count": len(indices), "type": "SCALAR"})
         return {"attributes": {"POSITION": len(accessors) - 2}, "indices": len(accessors) - 1, "material": material}
 
-    def node(self, name: str, primitives: list, hidden: bool = False) -> None:
+    def group(self, name: str) -> int:
+        """A named node for others to go under: its number."""
+        self.gltf["nodes"].append({"name": name, "children": []})
+        self.gltf["nodes"][0]["children"].append(len(self.gltf["nodes"]) - 1)
+        return len(self.gltf["nodes"]) - 1
+
+    def node(self, name: str, primitives: list, hidden: bool = False, under: int = 0) -> None:
+        """A named node of faces, at the top or under a group."""
         self.gltf["meshes"].append({"primitives": primitives})
         node = {"name": name, "mesh": len(self.gltf["meshes"]) - 1}
         if hidden:
             node["extras"] = {"tracepaper": {"hidden": True}}
         self.gltf["nodes"].append(node)
-        self.gltf["nodes"][0]["children"].append(len(self.gltf["nodes"]) - 1)
+        self.gltf["nodes"][under or 0]["children"].append(len(self.gltf["nodes"]) - 1)
 
     def bytes(self) -> bytes:
         self.gltf["buffers"] = [{"byteLength": len(self.binary)}]

@@ -1,10 +1,10 @@
 // The tree panel of both views: named nodes you can hide, per window, as in the OCP viewer.
 //
-// A node is { key, name, hidden, own, color, children }, where key is its path of names
+// A node is { key, name, hidden, own, color, note, children }, where key is its path of names
 // ("Steel / Z profile"). hidden says whether the node's own drawing is hidden: what it
 // draws itself, not what the nodes inside it draw, which have their own. own is false for
 // a node that draws nothing itself, such as a group of parts; color, if given, is the one
-// colour it is drawn in.
+// colour it is drawn in, and note a few words shown after its name, such as an amount.
 //
 // Each node's eye shows the node with everything inside it: all shown, all hidden, or
 // partly (half an eye). Clicking it shows or hides all of that, so a node inside a
@@ -112,6 +112,12 @@ export function renderTree(container, roots, { expanded, onChange, topFirst = fa
       row.append(dot);
     }
     row.append(name);
+    if (node.note) {
+      const note = document.createElement('span');
+      note.className = 'tpv-node-note';
+      note.textContent = node.note;
+      row.append(note);
+    }
     li.append(row);
     li.className = mark(node);
     if (node.children.length && open) {

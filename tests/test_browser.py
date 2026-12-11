@@ -29,8 +29,10 @@ from tracepaper.views import save_plot
 
 try:
     from test_plate import write_3mf  # run by `unittest discover tests`, which puts tests/ on the path
+    from test_gcode import GCODE
 except ImportError:
     from tests.test_plate import write_3mf
+    from tests.test_gcode import GCODE
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "bracket"
 GEOMETRY = Path(__file__).resolve().parent / "geometry"
@@ -235,6 +237,9 @@ class ViewerInFirefox(unittest.TestCase):
         mark_hidden(cls.dir / "hidden-screw.glb", ["screw"])
         # A slicer's project: two pieces on the plate, in the first and the second filament.
         write_3mf(cls.dir / "plate.3mf", [("left.stl", (60, 60, 10), 20, 1), ("right.stl", (180, 120, 15), 30, 2)])
+        # One with the G-code of a trial slice beside it.
+        write_3mf(cls.dir / "sliced.3mf", [("square.stl", (110, 110, 0.2), 20, 1)])
+        (cls.dir / "sliced.3mf.plate_1.gcode").write_text(GCODE)
         # A model whose parts are a single mesh each, as many programs write them: a slab and a block on it.
         single = plate._Glb()
         for name, box in (("slab", plate._box(0, 0, -2, 200, 200, 0)), ("block", plate._box(50, 50, 0, 60, 60, 10))):
@@ -437,6 +442,114 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertTrue(1 <= near <= 3, near)
         self.assertLessEqual(abs(close - near), 1)
 
+    def test_gcode_of_a_slicer_project(self):
+        self.open_viewer("plate.3mf")
+        rows = """[...document.querySelectorAll('#tpv-layers .tpv-layer')].map((r) => r.querySelector('.tpv-node-name').textContent)"""
+        # None beside it: no G-code in its tree.
+        self.assertEqual(self.m.run(f"window.tracepaper3d.ready.then(() => done({rows}));"),
+                         ["Plate", "Pieces", "left", "right", "Build volume"])
+        self.open_viewer("sliced.3mf")
+        got = self.m.run("""
+            const t = window.tracepaper3d, $ = (id) => document.getElementById(id);
+            const row = (name) => [...document.querySelectorAll('#tpv-layers .tpv-layer')].find(
+              (r) => r.querySelector('.tpv-node-name').textContent === name);
+            const rows = () => [...document.querySelectorAll('#tpv-layers .tpv-layer')].map((r) => [
+              r.querySelector('.tpv-node-name').textContent, r.querySelector('.tpv-node-note')?.textContent ?? null,
+              r.querySelector('.tpv-eye').dataset.state]);
+            const piece = () => t.flatten(t.state.tree).find((n) => n.key === 'Pieces / square').obj.userData.own.visible;
+            const counts = () => t.gcode.sets[0].path.kinds.map((k) => [k.mesh.count, k.mesh.visible]);
+            const shown = () => ({ layer: $('tpv-gcode-layer').value, line: $('tpv-gcode-line').value,
+              max: $('tpv-gcode-line').max, counts: counts(),
+              now: document.querySelector('#tpv-gcode-source .now')?.textContent.trim() ?? null,
+              values: [...document.querySelectorAll('#tpv-gcode .tpv-frame-value')].map((v) => v.textContent) });
+            (async () => {
+              await t.ready;  // the page has read the G-code by then
+              // Hidden at first, and nothing made for it yet.
+              const out = { before: { rows: rows(), piece: piece(), panel: $('tpv-gcode').hidden, made: !!t.gcode.sets[0].path } };
+              row('G-code').querySelector('.tpv-eye').click();  // all of it
+              row('G-code').querySelector('.tpv-twisty').click();
+              out.on = { rows: rows(), piece: piece(), panel: $('tpv-gcode').hidden, slices: $('tpv-slices').hidden,
+                         group: t.gcode.sets[0].path.group.visible,
+                         notes: [...document.querySelectorAll('.tpv-gcode-note')].map((n) => n.textContent), ...shown() };
+              // A rod of each kind, where the line is: the first wall runs from (100, 100) to (120, 100), 0.1 mm up.
+              const wall = t.gcode.sets[0].path.kinds[1].mesh, m = new t.THREE.Matrix4();
+              wall.getMatrixAt(0, m);
+              const e = m.elements;
+              out.rod = { at: [e[12], e[13], e[14]], along: [e[0], e[1], e[2]], up: [e[4], e[5], e[6]], across: [e[8], e[9], e[10]],
+                          color: wall.material.color.getHexString() };
+              // The first layer only, then two lines into it.
+              $('tpv-gcode-layer').value = 1;
+              $('tpv-gcode-layer').dispatchEvent(new Event('input'));
+              out.first = shown();
+              $('tpv-gcode-line').value = 2;
+              $('tpv-gcode-line').dispatchEvent(new Event('input'));
+              out.two = shown();
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+              out.three = shown();
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+              out.up = shown();
+              // Hide a kind of line, and the pieces, in the tree.
+              row('Outer wall').querySelector('.tpv-eye').click();
+              row('Pieces').querySelector('.tpv-eye').click();
+              out.hidden = { counts: counts(), rows: rows().filter((r) => r[2] !== 'visible').map((r) => [r[0], r[2]]),
+                             piece: piece() };
+              const canvas = $('tpv-canvas'), r = canvas.getBoundingClientRect();
+              const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+                bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1,
+                clientX: r.left + r.width * x, clientY: r.top + r.height * y }));
+              t.setTool('pen');
+              send('pointerdown', 0.4, 0.4); send('pointermove', 0.5, 0.45); send('pointermove', 0.6, 0.5); send('pointerup', 0.6, 0.5);
+              t.setTool('move');
+              await t.save();
+              row('G-code').querySelector('.tpv-eye').click();  // partly shown: all of it again
+              row('G-code').querySelector('.tpv-eye').click();  // and none
+              out.off = { rows: rows().map((r) => r[2]), panel: $('tpv-gcode').hidden, slices: $('tpv-slices').hidden,
+                          group: t.gcode.sets[0].path.group.visible };
+              done(out);
+            })().catch((e) => done({ error: `${e} ${e.stack}`, status: t.state.message }));
+        """)
+        self.assertNotIn("error", got)
+        # Two nodes beside the plate: the pieces, listed, and the G-code, hidden and folded.
+        self.assertEqual(got["before"], {"rows": [["Plate", None, "visible"], ["Pieces", None, "visible"], ["square", None, "visible"],
+                                                  ["Build volume", None, "hidden"], ["G-code", None, "hidden"]],
+                                         "piece": True, "panel": True, "made": False})
+        on = got["on"]
+        # Its kinds of line, with the filament each takes; the pieces stay as they are.
+        self.assertEqual(on["rows"][4:], [["G-code", None, "visible"], ["Custom", "0.02 m", "visible"],
+                                          ["Outer wall", "0 m", "visible"], ["Sparse infill", "0 m", "visible"]])
+        self.assertEqual((on["piece"], on["panel"], on["slices"], on["group"]), (True, False, False, True))
+        # All of it at first: the last layer, to its end.
+        walls = on["counts"][1][0]
+        self.assertEqual((on["layer"], on["line"], on["max"]), ("2", "2", "2"))
+        self.assertEqual(on["counts"], [[1, True], [walls, True], [2, True]])
+        self.assertEqual(on["values"], ["2 / 2 · z 0.4 mm", "2 / 2"])
+        self.assertEqual(on["now"], "G1 X119 Y101 E.9")
+        self.assertIn("Print time 3m 4s · 0.02 m of filament, 0.1 g", on["notes"])
+        self.assertTrue(any(n.startswith("Sliced by the build on ") and "print differently" in n for n in on["notes"]))
+        rod = got["rod"]
+        near = lambda a, b: self.assertEqual([round(v, 3) for v in a], b)  # noqa: E731
+        near(rod["at"], [110, 0.1, -100])  # the scene is y up: CAD (x, y, z) is (x, z, -y)
+        near(rod["along"], [20.42, 0, 0])  # the line and half the bead's width past each end
+        near(rod["up"], [0, 0.2, 0])
+        near(rod["across"], [0, 0, 0.42])
+        self.assertEqual(rod["color"], "ff7d38")
+        self.assertEqual((got["first"]["layer"], got["first"]["line"], got["first"]["max"]), ("1", str(walls + 1), str(walls + 1)))
+        self.assertEqual(got["first"]["counts"], [[1, True], [walls, True], [0, True]])
+        self.assertEqual(got["two"]["counts"], [[1, True], [1, True], [0, True]])
+        self.assertEqual(got["two"]["now"], "G1 X120 Y100 E.7")
+        self.assertEqual(got["three"]["counts"], [[1, True], [2, True], [0, True]])
+        self.assertEqual((got["up"]["layer"], got["up"]["counts"]), ("2", [[1, True], [walls, True], [2, True]]))
+        self.assertEqual(got["hidden"], {"counts": [[1, True], [walls, False], [2, True]], "piece": False,
+                                         "rows": [["Pieces", "hidden"], ["square", "hidden"], ["Build volume", "hidden"],
+                                                  ["G-code", "partial"], ["Outer wall", "hidden"]]})
+        self.assertEqual(got["off"], {"rows": ["visible", "hidden", "hidden", "hidden", "hidden", "hidden", "hidden", "hidden"],
+                                      "panel": True, "slices": False, "group": False})
+        # A sketch over it says what was hidden, and what of the G-code was on screen.
+        view = ET.parse(self.dir / "sliced.3mf.sketch.svg").getroot().find(f"{SVG}metadata/{TP}view")
+        self.assertEqual(view.get("gcode"), "plate 1, layer 2 of 2 (z 0.4 mm), only Custom, Sparse infill")
+        self.assertEqual(view.get("hidden"), "Pieces; Build volume")
+        (self.dir / "sliced.3mf.sketch.svg").unlink()
+
     def test_slicer_project(self):
         self.open_viewer("plate.3mf")
         got = self.m.run("""
@@ -444,7 +557,7 @@ class ViewerInFirefox(unittest.TestCase):
             const rows = [...document.querySelectorAll('#tpv-layers .tpv-layer')].map((r) => [
               r.querySelector('.tpv-node-name').textContent, r.querySelector('.tpv-eye').dataset.visible === 'true']);
             const piece = (name) => {
-              const node = t.flatten(t.state.tree).find((n) => n.key === name).obj;
+              const node = t.flatten(t.state.tree).find((n) => n.key === `Pieces / ${name}`).obj;
               const meshes = [];
               // Its surface: not the node (emptied, holding the rest), its edges, or the slice planes' meshes.
               node.traverse((o) => {
@@ -456,7 +569,7 @@ class ViewerInFirefox(unittest.TestCase):
             };
             done({ rows, left: piece('left'), right: piece('right') });
         """)
-        self.assertEqual(got["rows"], [["Plate", True], ["left", True], ["right", True], ["Build volume", False]])
+        self.assertEqual(got["rows"], [["Plate", True], ["Pieces", True], ["left", True], ["right", True], ["Build volume", False]])
         self.assertEqual(got["right"]["color"], "ff0000")  # the second filament's colour
         self.assertEqual(got["left"]["color"], "00ff00")
         self.assertTrue(got["right"]["flat"])  # shaded flat, as a slicer shows a mesh

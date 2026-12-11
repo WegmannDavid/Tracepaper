@@ -7,3 +7,9 @@ dist/
 *.sketch.svg
 *.svg.tmp
 .tracepaper-*.tmp
+
+# The slicer's working folder, when an example lays out a print.
+.slicer/
+
+# The example's G-code: 5 MB, written again by examples/cabinet/make_print.py.
+examples/cabinet/print/*.gcode

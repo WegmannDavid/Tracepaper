@@ -10,12 +10,14 @@ import { TP_NS, fmt } from './annotations.js';
 import { CadControls } from './controls.js';
 import { Edges } from './edges.js';
 import { FramePanel } from './frames.js';
+import { layerOf, parseGcode } from './gcode.js';
 import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, coalesced, pickerButtons, swatch } from './ink.js';
 import { $, CLIENT, fetchOk, listViews, panelDivider, renderViewsMenu, toaster, viewUrl } from './page.js';
 import { ScreenFeed, Tablet } from './pen.js';
 import { renderLayers } from './screen.js';
 import { SVG_NS, growViewBox, inkBounds, inkLayerOf, parseSvg } from './sheetdoc.js';
 import { SliderPanel } from './sliders.js';
+import { Toolpath, colorOf } from './toolpath.js';
 import { split, splitSegments, withMade } from './bend.js';
 import { Slices } from './slices.js';
 import { flatten, hiddenAndShown, renderTree } from './tree.js';
@@ -41,6 +43,7 @@ const ui = {
   undo: $('tpv-undo'), clear: $('tpv-clear'), save: $('tpv-save'), hint: $('tpv-hint'),
   transparent: $('tpv-transparent'), perspective: $('tpv-perspective'),
   frames: $('tpv-frames'), framesHead: $('tpv-frames-head'), motion: $('tpv-motion'), motionHead: $('tpv-motion-head'),
+  gcode: $('tpv-gcode'), gcodeHead: $('tpv-gcode-head'),
 };
 const viewName = decodeURIComponent(location.pathname.slice('/view/'.length));
 const toast = toaster(ui.toast);
@@ -281,16 +284,25 @@ function applyTree() {
   renderPanel();
 }
 
+// The tree: the model's nodes and, for a slicer project with G-code beside it, that.
+function shownTree() {
+  return [...state.tree, ...gcode.nodes];
+}
+
 function renderPanel() {
-  renderTree(ui.tree, state.tree, {
+  renderTree(ui.tree, shownTree(), {
     expanded: state.expanded,
     onChange: (changes) => {
       for (const [node, hidden] of changes) {
         for (const n of flatten([node])) {
-          n.hidden = hidden;
-          state.choices.set(n.key, hidden);
+          if (n.set) showLinesOf(n, !hidden); // a kind of line of the G-code
+          else if (n.obj) {
+            n.hidden = hidden;
+            state.choices.set(n.key, hidden);
+          }
         }
       }
+      applyGcode();
       applyTree();
       render();
     },
@@ -426,6 +438,198 @@ function dispose(root) {
     o.geometry?.dispose();
     if (o.material && !edges?.shared(o.material)) [o.material].flat().forEach((m) => m.dispose());
   });
+}
+
+// ---- A slicer project's G-code (SPEC.md §2.9): beside the project, one file for each plate
+// the build sliced on trial. It is in the tree as "G-code", hidden at first, with its kinds
+// of line inside (under each plate, if several have any): shown, each is a bead swept along
+// every line (toolpath.js), up to a layer and a line in it, which the panel sets.
+const gcode = {
+  sets: [], // for each plate with G-code: { plate, about, parsed, path, layer, line, nodes }; path once it is shown
+  nodes: [], // the tree's "G-code" node, if there is any
+  shown: new Set(), // the keys of the kinds of line this window's person showed; kept when the project reloads
+  active: null, // the set the panel is for: the first with something shown
+  panel: null,
+};
+
+const layerSize = (set, k) => (set.parsed.layers[k + 1]?.first ?? set.parsed.count) - set.parsed.layers[k].first;
+
+async function loadGcode() {
+  if (!/\.3mf$/i.test(viewName)) return;
+  let plates = [];
+  try {
+    plates = (await (await fetchOk(`/api/gcode/${encodeURIComponent(viewName)}`)).json()).plates ?? [];
+  } catch { /* none, then */ }
+  const sets = [];
+  for (const about of plates) {
+    try {
+      const r = await fetchOk(`/api/gcode/${encodeURIComponent(viewName)}?plate=${about.plate}`);
+      const parsed = parseGcode(await r.text(), about.origin);
+      if (!parsed.count) continue; // lays down nothing
+      const was = gcode.sets.find((s) => s.plate === about.plate), last = parsed.layers.length - 1;
+      const set = { plate: about.plate, about, parsed, path: null, layer: last, line: 0, nodes: [] };
+      if (was && was.layer <= last) set.layer = was.layer; // stay at the layer shown, if it still has it
+      set.line = was && was.layer === set.layer ? Math.min(was.line, layerSize(set, set.layer)) : layerSize(set, set.layer);
+      sets.push(set);
+    } catch (err) {
+      toast(`Could not read plate ${about.plate}'s G-code: ${err.message}`);
+    }
+  }
+  for (const old of gcode.sets) {
+    if (!old.path) continue;
+    scene.remove(old.path.group);
+    old.path.dispose();
+  }
+  gcode.sets = sets;
+  const several = sets.length > 1;
+  for (const set of sets) {
+    const above = several ? `G-code / Plate ${set.plate}` : 'G-code';
+    set.nodes = set.parsed.types.map((t, type) => ({
+      key: `${above} / ${t.name}`, name: t.name, note: `${fmt(t.filament / 1000, 2)} m`, type, set,
+      hidden: !gcode.shown.has(`${above} / ${t.name}`), own: true, color: colorOf(t.name), children: [],
+    }));
+  }
+  const group = (key, name, children) => ({ key, name, hidden: false, own: false, color: null, children });
+  gcode.nodes = !sets.length ? [] : [group('G-code', 'G-code', several
+    ? sets.map((set) => group(`G-code / Plate ${set.plate}`, `Plate ${set.plate}`, set.nodes)) : sets[0].nodes)];
+  gcode.panel = null;
+  applyGcode();
+}
+
+// Show the kinds of line the tree shows, each plate's up to its layer and line; a plate's
+// beads are made when the first of them shows.
+function applyGcode() {
+  for (const set of gcode.sets) {
+    const any = set.nodes.some((n) => !n.hidden);
+    if (any && !set.path) {
+      set.path = new Toolpath();
+      set.path.set(set.parsed);
+      set.path.show(set.parsed.layers[set.layer].first + set.line);
+      scene.add(set.path.group);
+    }
+    if (!set.path) continue;
+    set.path.group.visible = any;
+    set.nodes.forEach((n) => set.path.hide(n.type, n.hidden));
+  }
+  const showing = gcode.sets.filter((set) => set.path?.group.visible);
+  const active = showing.includes(gcode.active) ? gcode.active : showing[0] ?? null;
+  if (active !== gcode.active || !gcode.panel) {
+    gcode.active = active;
+    buildGcodePanel();
+  }
+  ui.gcode.hidden = ui.gcodeHead.hidden = !active;
+}
+
+// Show the tree's node of a kind of line, or hide it.
+function showLinesOf(node, shown) {
+  node.hidden = !shown;
+  if (shown) gcode.shown.add(node.key);
+  else gcode.shown.delete(node.key);
+}
+
+// Show the panel's plate up to its layer k (from 0) and that layer's piece n; without n, all of it.
+function showLines(k = gcode.active.layer, n = null) {
+  const set = gcode.active;
+  if (!set) return;
+  set.layer = Math.max(0, Math.min(k, set.parsed.layers.length - 1));
+  set.line = n === null ? layerSize(set, set.layer) : Math.max(0, Math.min(n, layerSize(set, set.layer)));
+  set.path.show(set.parsed.layers[set.layer].first + set.line);
+  gcode.panel?.update();
+  render();
+}
+
+// What a saved sketch says of the G-code it was drawn over: each plate's that showed.
+function describeGcode() {
+  const said = gcode.sets.filter((set) => set.path?.group.visible).map((set) => {
+    const { parsed, layer, line } = set, size = layerSize(set, layer), kinds = set.nodes.filter((n) => !n.hidden);
+    return [`plate ${set.plate}`, `layer ${layer + 1} of ${parsed.layers.length} (z ${fmt(parsed.layers[layer].z, 3)} mm)`,
+      line < size ? `up to line ${line} of its ${size}` : null,
+      kinds.length < set.nodes.length ? `only ${kinds.map((n) => n.name).join(', ')}` : null].filter(Boolean).join(', ');
+  });
+  return said.length ? said.join('; ') : null;
+}
+
+const GCODE_AROUND = 3; // the file's lines shown before and after the one being printed
+
+function buildGcodePanel() {
+  const set = gcode.active;
+  ui.gcode.replaceChildren();
+  gcode.panel = { update() {} };
+  if (!set) return;
+  const { parsed, about } = set;
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const slider = (name, title) => {
+    const box = el('div', 'tpv-frame-axis'), head = el('div', 'tpv-frame-head');
+    const value = el('span', 'tpv-frame-value'), range = Object.assign(el('input'), { type: 'range', step: 1, title });
+    head.append(el('span', 'tpv-frame-name', name), value);
+    box.append(head, range);
+    return { box, value, range };
+  };
+  const showing = gcode.sets.filter((s) => s.path?.group.visible);
+  if (showing.length > 1) {
+    const row = el('label', 'tpv-frame-against', 'Plate'), select = el('select');
+    for (const s of showing) select.append(Object.assign(el('option', null, String(s.plate)), { value: s.plate }));
+    select.value = set.plate;
+    select.addEventListener('change', () => {
+      gcode.active = gcode.sets.find((s) => s.plate === +select.value);
+      buildGcodePanel();
+    });
+    row.append(select);
+    ui.gcode.append(row);
+  }
+  const layers = slider('Layer', 'Show the print up to this layer (↑ ↓)');
+  const lines = slider('Line', 'Show this layer up to this line (← →)');
+  layers.range.id = 'tpv-gcode-layer';
+  lines.range.id = 'tpv-gcode-line';
+  Object.assign(layers.range, { min: 1, max: parsed.layers.length });
+  layers.range.addEventListener('input', () => showLines(+layers.range.value - 1));
+  lines.range.addEventListener('input', () => showLines(set.layer, +lines.range.value));
+  const source = el('pre', 'tpv-gcode-lines');
+  source.id = 'tpv-gcode-source';
+  const figures = [parsed.about.time ? `Print time ${parsed.about.time}` : null,
+    `${fmt(parsed.about.filament / 1000, 2)} m of filament${parsed.about.grams ? `, ${fmt(parsed.about.grams, 1)} g` : ''}`];
+  const sliced = new Date(about.sliced).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const note = el('p', `tpv-gcode-note${about.stale ? ' stale' : ''}`, about.stale
+    ? `Sliced by the build on ${sliced}, before the project last changed: it prints differently now.`
+    : `Sliced by the build on ${sliced}. Settings changed in the slicer since then print differently.`);
+  ui.gcode.append(layers.box, lines.box, source, el('p', 'tpv-gcode-note', figures.filter(Boolean).join(' · ')), note);
+  gcode.panel = {
+    update() {
+      const { layer, line } = set, size = layerSize(set, layer);
+      layers.range.value = layer + 1;
+      layers.value.textContent = `${layer + 1} / ${parsed.layers.length} · z ${fmt(parsed.layers[layer].z, 3)} mm`;
+      Object.assign(lines.range, { min: 0, max: size });
+      lines.range.value = line;
+      lines.value.textContent = `${line} / ${size}`;
+      // The file around the piece printed last.
+      const piece = parsed.layers[layer].first + line - 1;
+      source.replaceChildren();
+      if (piece < 0) return;
+      const at = parsed.line[piece];
+      for (let n = Math.max(0, at - GCODE_AROUND); n <= Math.min(parsed.lines.length - 1, at + GCODE_AROUND); n++) {
+        const row = el('span', n === at ? 'now' : '', `${parsed.lines[n].trimEnd()}\n`);
+        row.dataset.n = n + 1;
+        source.append(row);
+      }
+    },
+  };
+  gcode.panel.update();
+}
+
+// The arrow keys while G-code shows: a layer down or up, a line back or on.
+function gcodeKey(e) {
+  const set = gcode.active;
+  const step = { ArrowUp: [1, null], ArrowDown: [-1, null], ArrowRight: [0, 1], ArrowLeft: [0, -1] }[e.key];
+  if (!set || !step) return false;
+  e.preventDefault();
+  if (step[1] === null) showLines(set.layer + step[0]);
+  else showLines(set.layer, set.line + step[1] * (e.shiftKey ? 10 : 1));
+  return true;
 }
 
 // ---- A scene's frames (SPEC.md §2.10): each one's model, fetched once for each version of
@@ -592,11 +796,14 @@ async function load(mtime, { quiet = false } = {}) {
   state.model = gltf.scene;
   scene.add(state.model);
   state.tree = buildTree(gltf);
+  if (first && /\.3mf$/i.test(viewName)) state.expanded.add('Pieces'); // a slicer project's pieces: listed from the start
   applyTree();
   await loadMotion(mtime);
   prepareBends();
   applyPose();
   setTransparent(state.transparent);
+  await loadGcode();
+  renderPanel();
   state.mtime = mtime;
   state.loads += 1;
   ui.empty.hidden = true;
@@ -926,7 +1133,7 @@ function sketchDocument() {
     origin: vector(back.clone().multiplyScalar(inkPlanePoint(back).dot(back))), normal: vector(back), xdir: vector(right),
     area: [a.x0, a.y0, a.x1, a.y1].map((v) => fmt(v)).join(' '), hidden: hidden.length ? hidden.join('; ') : null,
     shown: shown.length ? shown.join('; ') : null, slices: describeSlices(), frame: frames.label, pose: sliders.label,
-    transparent: state.transparent ? 'true' : null,
+    transparent: state.transparent ? 'true' : null, gcode: describeGcode(),
   });
   const layer = (id, label) => add(svg, 'g', { id, 'inkscape:groupmode': 'layer', 'inkscape:label': label, transform: 'scale(1,-1)' });
   add(layer('tp-view', 'View'), 'image', {
@@ -1095,7 +1302,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && key === 's') { e.preventDefault(); save(); return; }
   if (mod && key === 'z') { e.preventDefault(); undo(); return; }
   if (mod || e.altKey) return;
-  if (frames.key(e)) return;
+  if (frames.key(e) || gcodeKey(e)) return;
   const look = { 0: 'iso', 7: 'top', 1: 'front', 3: 'right' }[e.key];
   if (e.key === ' ') {
     e.preventDefault();
@@ -1127,4 +1334,4 @@ tablet.connect();
 // For debugging from the console and for tests/test_browser.py.
 window.tracepaper3d = { THREE, scene, camera, controls, state, ready, frame, roll, LOOKS, toScene, CLIENT, tablet, flatten,
   showEdges, setTransparent, setPerspective, viewCamera, slices, ink, pen, save, undo, setDrawing, viewArea,
-  frames, sliders, renderScreen, setMouse, setTool, partAt };
+  frames, sliders, renderScreen, setMouse, setTool, partAt, gcode, showLines };

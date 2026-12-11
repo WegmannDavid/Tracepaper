@@ -102,6 +102,36 @@ class ServerTest(unittest.TestCase):
         self.assertTrue((self.dir / "plate.3mf.sketch.svg").is_file())
         self.assertEqual(view_of_sketch("plate.3mf.sketch.svg"), "plate.3mf")
 
+    def test_gcode_beside_a_slicer_project(self):
+        project = write_3mf(self.dir / "plates.3mf", [("piece", (50, 50, 5), 10, 1)], plates=2)
+        mtime = lambda: next(v["mtime"] for v in json.loads(self.request("GET", "/api/views")[1])["views"]  # noqa: E731
+                             if v["name"] == "plates.3mf")
+        self.assertEqual(json.loads(self.request("GET", "/api/gcode/plates.3mf")[1]), {"plates": []})
+        self.assertEqual(self.request("GET", "/api/gcode/plates.3mf?plate=1")[0], 404)
+        before = mtime()
+        gcode = self.dir / "plates.3mf.plate_2.gcode"
+        gcode.write_text("G1 X1 E1\n")
+        os.utime(gcode, ns=(project.stat().st_mtime_ns + 10**9,) * 2)
+        # Not a view of its own, but its project's pages read it again when it changes.
+        self.assertNotIn("plates.3mf.plate_2.gcode", self.request("GET", "/api/views")[1].decode())
+        self.assertGreater(int(mtime()), int(before))
+        status, data = self.request("GET", "/api/gcode/plates.3mf")
+        listed = json.loads(data)["plates"]
+        self.assertEqual((status, len(listed)), (200, 1))
+        # The second plate, beside the first: what its G-code counts from.
+        self.assertEqual((listed[0]["plate"], [round(v, 6) for v in listed[0]["origin"]], listed[0]["stale"]),
+                         (2, [307.2, 0], False))
+        self.assertEqual(listed[0]["sliced"], gcode.stat().st_mtime_ns // 10**6)
+        self.assertEqual(self.request("GET", "/api/gcode/plates.3mf?plate=2")[:2], (200, b"G1 X1 E1\n"))
+        for plate in ("1", "x", "../a"):
+            self.assertEqual(self.request("GET", f"/api/gcode/plates.3mf?plate={plate}")[0], 404)
+        # Sliced before the project last changed.
+        os.utime(gcode, ns=(project.stat().st_mtime_ns - 10**9,) * 2)
+        self.assertTrue(json.loads(self.request("GET", "/api/gcode/plates.3mf")[1])["plates"][0]["stale"])
+        # Only a slicer project has any; a view that isn't listed has nothing.
+        self.assertEqual(json.loads(self.request("GET", "/api/gcode/a.svg")[1]), {"plates": []})
+        self.assertEqual(self.request("GET", "/api/gcode/notes.txt")[0], 404)
+
     def test_pages(self):
         self.assertIn(b"project.js", self.request("GET", "/")[1])
         self.assertIn(b"app.js", self.request("GET", "/view/a.svg")[1])

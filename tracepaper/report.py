@@ -216,7 +216,8 @@ def _render(source: str, png: Path, box: Optional[tuple] = None, fade: bool = Fa
     svg = png.with_suffix(".svg")
     svg.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
     try:
-        subprocess.run(["rsvg-convert", "-b", "white", "-w", str(WIDTH_PX), str(svg), "-o", str(png)],
+        # --unlimited: a plate of fine meshes is one path of over 10 MB, more than the parser takes.
+        subprocess.run(["rsvg-convert", "--unlimited", "-b", "white", "-w", str(WIDTH_PX), str(svg), "-o", str(png)],
                        check=True, capture_output=True, timeout=120)
     finally:
         svg.unlink()

@@ -73,7 +73,10 @@ class View:
         return plots.is_plot(self.path)
 
     def files(self) -> list:
-        """The files it is drawn from: a scene's views change when its .tp.json or its frames do."""
+        """The files it is drawn from: a scene's views change when its .tp.json or its frames do,
+        a slicer project when the G-code beside it does."""
+        if self.path.suffix.lower() == ".3mf":
+            return [self.path, *(f for _, f in plate.gcode_files(self.path))]
         if not self.scene:
             return [self.path]
         try:
@@ -512,6 +515,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.server.scenes.motion(view))
             except ValueError as e:
                 return self._error(422, str(e))
+        if path.startswith("/api/gcode/"):
+            view = self._view(unquote(path[len("/api/gcode/"):]))
+            if view is None:
+                return self._error(404, "no such view")
+            return self._gcode(view, parse_qs(url.query).get("plate", [None])[0])
         if path.startswith("/api/frames/"):
             view = self._view(unquote(path[len("/api/frames/"):]))
             if view is None:
@@ -541,6 +549,30 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(422, str(e))
                 return self._send(200, data, VIEW_TYPES["sheet" if sketch else view.kind])
         self._error(404, "not found")
+
+    def _gcode(self, view: View, plate_number: Optional[str]) -> None:
+        """The G-code beside a slicer project (SPEC.md §2.9): which plates have any, where each
+        plate's origin is, when it was sliced and whether the project changed since; or, with a
+        plate's number, that plate's G-code itself."""
+        files = dict(plate.gcode_files(view.path)) if view.path.suffix.lower() == ".3mf" else {}
+        try:
+            if plate_number is not None:
+                if not plate_number.isdigit() or int(plate_number) not in files:
+                    return self._error(404, "no G-code for this plate")
+                return self._send(200, files[int(plate_number)].read_bytes(), "text/plain; charset=utf-8")
+            if not files:
+                return self._json({"plates": []})
+            origins, project = plate.origins(view.path), view.path.stat().st_mtime_ns
+            plates = []
+            for n, f in files.items():
+                sliced = f.stat().st_mtime_ns
+                plates.append({"plate": n, "origin": list(origins[n - 1]) if n <= len(origins) else [0.0, 0.0],
+                               "sliced": sliced // 1_000_000, "stale": sliced < project})
+            return self._json({"plates": plates})
+        except FileNotFoundError:
+            return self._error(404, "the view's file is gone")
+        except ValueError as e:
+            return self._error(422, str(e))
 
     def _stream_pen(self, hub: PenHub, client: str, draws: bool) -> None:
         """Server-sent events: "status" when the tablet connects or drops or another view
