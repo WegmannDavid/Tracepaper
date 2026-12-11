@@ -48,7 +48,11 @@ body {
 /* The toolbar's right end, before Save: the tablet's button and the status. When the window is too
    narrow, the toolbar wraps onto another row rather than hide a button; the status alone
    gives way, cut short, and takes no room of its own. */
-.tpv-end { flex: 1 1 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+/* The view's name at the left, the sketching tools in the middle of the bar: both ends take the
+   same share of the room left over, as long as each has enough for what it holds. */
+.tpv-start { flex: 1 1 0; display: flex; align-items: center; gap: 8px; }
+.tpv-sketchtools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tpv-end { flex: 1 1 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .tpv-end > button { flex: none; }
 .tpv-end > .tpv-status { flex: 1 1 auto; contain: inline-size; text-align: right; }
 
@@ -200,10 +204,26 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
 .tpv-rule { width: 1px; margin: 4px 3px; background: var(--line); }
 /* The quarter turns: two short arrows curving round the cube, clear of where the axes' letters reach. */
 .tpv-roll { cursor: pointer; }
-.tpv-roll path { fill: none; stroke: #9a9ea6; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tpv-roll path { fill: none; stroke: var(--text); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tpv-roll .tpv-roll-hit { stroke: transparent; stroke-width: 18; pointer-events: stroke; }
 .tpv-roll:hover path:not(.tpv-roll-hit) { stroke: var(--text); stroke-width: 2.5; }
 .tpv-viewtools { position: absolute; left: 8px; bottom: 8px; background: color-mix(in srgb, var(--well) 85%, transparent); }
+/* Z up, above the cube: on, the turn arrows are no use and fade. */
+.tpv-upright { cursor: pointer; pointer-events: auto; }
+.tpv-upright circle { fill: transparent; stroke: none; }
+.tpv-upright path { fill: none; stroke: var(--text); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tpv-upright:hover circle { fill: var(--hover); }
+.tpv-upright[aria-pressed="true"] circle { fill: #fff; stroke: #d1d5db; stroke-width: 1; }
+.tpv-upright[aria-pressed="true"] path { stroke: var(--text); }
+.tpv-axes.upright .tpv-roll { opacity: 0.3; pointer-events: none; }
+.tpv-axes.locked .tpv-upright { opacity: 0.3; }
+/* With ink on the view, its direction is locked: the cube and its arrows fade, under a lock. */
+.tpv-axes.locked #tpv-cube, .tpv-axes.locked .tpv-roll { opacity: 0.3; }
+.tpv-lock { display: none; pointer-events: none; }
+.tpv-axes.locked .tpv-lock { display: block; }
+.tpv-lock circle { fill: #fff; stroke: #d1d5db; stroke-width: 1; }
+.tpv-lock path { fill: none; stroke: #374151; stroke-width: 3; stroke-linecap: round; }
+.tpv-lock rect { fill: #374151; stroke: none; }
 .tpv-axes line.tpv-cube-behind { stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.45; }
 
 .tpv-toast {

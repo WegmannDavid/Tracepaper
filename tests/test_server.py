@@ -102,6 +102,30 @@ class ServerTest(unittest.TestCase):
         self.assertTrue((self.dir / "plate.3mf.sketch.svg").is_file())
         self.assertEqual(view_of_sketch("plate.3mf.sketch.svg"), "plate.3mf")
 
+    def test_machine_code(self):
+        from tracepaper import cnc
+        meta = {"stock": {"box": [0, 0, -10, 40, 30, 0]}, "tools": {"1": {"shape": "flat", "diameter": 6}}}
+        code = cnc.save_cnc(self.dir / "slot.cnc", "G0 X0 Y0 Z5\nT1 M6\nG1 Z-2\n", meta)
+        views = {v["name"]: v for v in json.loads(self.request("GET", "/api/views")[1])["views"]}
+        self.assertEqual(views["slot.cnc"]["kind"], "model")  # a view; its .tp.json is not
+        self.assertNotIn("slot.cnc.tp.json", views)
+        status, data = self.request("GET", "/api/cnc/slot.cnc")
+        self.assertEqual((status, json.loads(data)), (200, {"meta": meta, "code": code.read_text()}))
+        status, glb = self.request("GET", "/api/file/slot.cnc")  # its model: the stock
+        self.assertEqual((status, glb[:4]), (200, b"glTF"))
+        # The page reads it again when the .tp.json changes, too.
+        before = views["slot.cnc"]["mtime"]
+        path = cnc.meta_path(code)
+        path.write_text("{}")
+        os.utime(path, ns=(code.stat().st_mtime_ns + 10**9,) * 2)
+        after = next(v["mtime"] for v in json.loads(self.request("GET", "/api/views")[1])["views"] if v["name"] == "slot.cnc")
+        self.assertGreater(int(after), int(before))
+        for route in ("/api/cnc/slot.cnc", "/api/file/slot.cnc"):  # and says what is wrong in it
+            status, data = self.request("GET", route)
+            self.assertEqual(status, 422)
+            self.assertIn('"stock" must be', json.loads(data)["error"])
+        self.assertEqual(self.request("GET", "/api/cnc/nothing.cnc")[0], 404)
+
     def test_gcode_beside_a_slicer_project(self):
         project = write_3mf(self.dir / "plates.3mf", [("piece", (50, 50, 5), 10, 1)], plates=2)
         mtime = lambda: next(v["mtime"] for v in json.loads(self.request("GET", "/api/views")[1])["views"]  # noqa: E731

@@ -7,8 +7,11 @@
 //   it near the middle to tip it over, near the edge to turn it about the line of
 //   sight. The camera keeps no fixed "up", so nothing ties it to a vertical axis.
 //   With Ctrl only up/down movements count, with Alt only sideways ones.
-// - Middle drag, or Shift or Space (space) + left drag, pans: the model follows the
-//   pointer. So does the left button alone while the page's Pan tool is on (leftPans).
+//   With `upright` set it is a turntable instead: the scene's y (CAD's z) stays up on
+//   screen, sideways movement turns the model about it and up/down tips the view over,
+//   as far as straight down or up.
+// - Middle drag pans: the model follows the pointer. For a mouse without a middle button,
+//   Shift + right drag does too, as does Shift or Space (space) + left drag.
 // - Otherwise the left button alone is the page's, for its pen and eraser: it never
 //   turns or moves the view.
 // - The wheel zooms about the middle of the view, so the point everything rotates
@@ -36,7 +39,7 @@ export class CadControls extends THREE.EventDispatcher {
     this.target = new THREE.Vector3();
     this.drag = null; // { mode, id, x, y, sideways, upDown } while a button is down
     this.space = false; // Space held: the left button pans
-    this.leftPans = false; // the page's Pan tool: the same
+    this.upright = false; // a turntable: the scene's y stays up
     this.mayRotate = () => true;
     element.style.touchAction = 'none';
     element.addEventListener('pointerdown', (e) => this.down(e));
@@ -49,7 +52,7 @@ export class CadControls extends THREE.EventDispatcher {
 
   down(e) {
     if (this.drag || (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32))) return; // a pen's eraser end
-    const mode = e.button === 1 || (e.button === 0 && (e.shiftKey || this.space || this.leftPans)) ? MOVE
+    const mode = e.button === 1 || (e.button === 2 && e.shiftKey) || (e.button === 0 && (e.shiftKey || this.space)) ? MOVE
       : e.button === 2 ? ROTATE : null;
     if (!mode || (mode === ROTATE && !this.mayRotate())) return;
     e.preventDefault();
@@ -60,7 +63,8 @@ export class CadControls extends THREE.EventDispatcher {
   move(e) {
     const d = this.drag;
     if (!d || e.pointerId !== d.id || (e.clientX === d.x && e.clientY === d.y)) return;
-    if (d.mode === ROTATE) this.rotate(d.x, d.y, e.clientX, e.clientY, d);
+    if (d.mode === ROTATE && this.upright) this.turntable(e.clientX - d.x, e.clientY - d.y, d);
+    else if (d.mode === ROTATE) this.rotate(d.x, d.y, e.clientX, e.clientY, d);
     else this.pan(e.clientX - d.x, e.clientY - d.y);
     d.x = e.clientX;
     d.y = e.clientY;
@@ -95,6 +99,35 @@ export class CadControls extends THREE.EventDispatcher {
     const eye = this.camera.position.clone().sub(this.target).applyQuaternion(turn);
     this.camera.quaternion.premultiply(turn).normalize();
     this.camera.position.copy(this.target).add(eye);
+    this.changed();
+  }
+
+  // The turntable: dx, dy pointer movement in pixels; the view's height turns it half round.
+  turntable(dx, dy, { sideways, upDown }) {
+    const k = Math.PI / this.element.clientHeight;
+    const eye = this.camera.position.clone().sub(this.target), far = eye.length();
+    let flat = new THREE.Vector3(eye.x, 0, eye.z);
+    if (flat.length() < 1e-6 * far) { // straight down or up: tipped, the top of the screen goes away from the eye
+      const top = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).setY(0);
+      flat = top.multiplyScalar(eye.y > 0 ? -1 : 1);
+    }
+    const around = Math.atan2(flat.x, flat.z) - (sideways ? dx * k : 0);
+    const down = Math.min(Math.PI, Math.max(0, Math.acos(Math.max(-1, Math.min(1, eye.y / far))) - (upDown ? dy * k : 0)));
+    eye.set(Math.sin(down) * Math.sin(around), Math.cos(down), Math.sin(down) * Math.cos(around)).multiplyScalar(far);
+    this.camera.position.copy(this.target).add(eye);
+    // Straight down or up, lookAt has no up to go by: the top of the screen is then away from where the eye came from.
+    const pole = Math.sin(down) < 1e-6;
+    this.camera.up.set(pole ? -Math.sin(around) * Math.sign(eye.y) : 0, pole ? 0 : 1, pole ? -Math.cos(around) * Math.sign(eye.y) : 0);
+    this.camera.lookAt(this.target);
+    this.changed();
+  }
+
+  // Stand the view upright: the same line of sight, the scene's y up on screen.
+  standUp() {
+    const eye = this.camera.position.clone().sub(this.target);
+    if (Math.hypot(eye.x, eye.z) < 1e-6 * eye.length()) return; // straight down or up: any way round is upright
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this.target);
     this.changed();
   }
 

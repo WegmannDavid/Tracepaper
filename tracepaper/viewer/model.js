@@ -18,6 +18,7 @@ import { renderLayers } from './screen.js';
 import { SVG_NS, growViewBox, inkBounds, inkLayerOf, parseSvg } from './sheetdoc.js';
 import { SliderPanel } from './sliders.js';
 import { Toolpath, colorOf } from './toolpath.js';
+import { CncView, toolName } from './cncview.js';
 import { split, splitSegments, withMade } from './bend.js';
 import { Slices } from './slices.js';
 import { flatten, hiddenAndShown, renderTree } from './tree.js';
@@ -37,13 +38,13 @@ const LOOKS = {
 };
 const ui = {
   canvas: $('tpv-canvas'), view: $('tpv-view'), status: $('tpv-status'), empty: $('tpv-empty'),
-  toast: $('tpv-toast'), axes: $('tpv-axes'), cube: $('tpv-cube'), edges: $('tpv-edges'), slices: $('tpv-slices'),
+  toast: $('tpv-toast'), axes: $('tpv-axes'), upright: $('tpv-upright'), cube: $('tpv-cube'), edges: $('tpv-edges'), slices: $('tpv-slices'),
   penButton: $('tpv-pen-button'), penCursor: $('tpv-pen-cursor'), fit: $('tpv-fit'), tree: $('tpv-layers'),
   bar: $('tpv-bar'), ink: $('tpv-ink'), inkLayer: $('tp-sketch'), swatches: $('tpv-swatches'),
   undo: $('tpv-undo'), clear: $('tpv-clear'), save: $('tpv-save'), hint: $('tpv-hint'),
   transparent: $('tpv-transparent'), perspective: $('tpv-perspective'),
   frames: $('tpv-frames'), framesHead: $('tpv-frames-head'), motion: $('tpv-motion'), motionHead: $('tpv-motion-head'),
-  gcode: $('tpv-gcode'), gcodeHead: $('tpv-gcode-head'),
+  gcode: $('tpv-gcode'), gcodeHead: $('tpv-gcode-head'), cnc: $('tpv-cnc'), cncHead: $('tpv-cnc-head'),
 };
 const viewName = decodeURIComponent(location.pathname.slice('/view/'.length));
 const toast = toaster(ui.toast);
@@ -115,7 +116,9 @@ const state = {
   picking: false, prevTool: 'move', colorFrom: null, picked: null, // the colour picker: the node whose colour the ink has
   dirty: false, sketchMtime: null, sketchWiped: false,
   gen: 0, saving: false,
-  transparent: false, // the transparent view
+  // The transparent view. How a view's options start depends on what it shows: a slicer project
+  // starts transparent, so that G-code shows inside its pieces.
+  transparent: /\.3mf$/i.test(viewName),
   perspective: false, radius: 1, // the perspective view, and the model's bounding radius for it
   penHere: false, // whether the tablet's pen draws in this window
 };
@@ -187,10 +190,25 @@ function frame(look) {
 // Turn the view a quarter about the line of sight: clockwise on screen for 1, the other way
 // for -1. From the left, say, what was up then points right. With ink on it, asks first.
 function roll(quarters) {
-  if (!state.model || !mayTurn()) return;
+  if (!state.model || controls.upright || !mayTurn()) return; // upright: z stays up
   const { up, back } = viewAxes();
   camera.up.copy(up.applyAxisAngle(back, quarters * Math.PI / 2)); // the camera the other way round
   camera.lookAt(controls.target);
+  render();
+}
+
+// Z up: the view turns as on a turntable, CAD's z staying up on screen, and stands upright
+// at once if it wasn't (which, with ink on it, asks first). Off: the trackball again.
+function setUpright(on) {
+  if (on && state.model) {
+    const { up } = viewAxes(), eye = camera.position.clone().sub(controls.target).normalize();
+    const tilted = Math.hypot(eye.x, eye.z) > 1e-6 && up.angleTo(new THREE.Vector3(0, 1, 0).projectOnPlane(eye)) > 1e-4;
+    if (tilted && !mayTurn()) return;
+    controls.standUp();
+  }
+  controls.upright = on;
+  ui.upright.setAttribute('aria-pressed', String(on));
+  ui.axes.classList.toggle('upright', on);
   render();
 }
 
@@ -284,9 +302,10 @@ function applyTree() {
   renderPanel();
 }
 
-// The tree: the model's nodes and, for a slicer project with G-code beside it, that.
+// The tree: the model's nodes and, for a slicer project with G-code beside it, that; for
+// machine code, what the page makes of it.
 function shownTree() {
-  return [...state.tree, ...gcode.nodes];
+  return [...state.tree, ...gcode.nodes, ...cnc.nodes];
 }
 
 function renderPanel() {
@@ -296,6 +315,7 @@ function renderPanel() {
       for (const [node, hidden] of changes) {
         for (const n of flatten([node])) {
           if (n.set) showLinesOf(n, !hidden); // a kind of line of the G-code
+          else if (n.toggle) n.toggle(!hidden); // what the page made of machine code
           else if (n.obj) {
             n.hidden = hidden;
             state.choices.set(n.key, hidden);
@@ -484,6 +504,8 @@ async function loadGcode() {
   const several = sets.length > 1;
   for (const set of sets) {
     const above = several ? `G-code / Plate ${set.plate}` : 'G-code';
+    // Shown from the start, all of it; after that, what the person left on.
+    if (!gcode.loaded) set.parsed.types.forEach((t) => gcode.shown.add(`${above} / ${t.name}`));
     set.nodes = set.parsed.types.map((t, type) => ({
       key: `${above} / ${t.name}`, name: t.name, note: `${fmt(t.filament / 1000, 2)} m`, type, set,
       hidden: !gcode.shown.has(`${above} / ${t.name}`), own: true, color: colorOf(t.name), children: [],
@@ -493,6 +515,7 @@ async function loadGcode() {
   gcode.nodes = !sets.length ? [] : [group('G-code', 'G-code', several
     ? sets.map((set) => group(`G-code / Plate ${set.plate}`, `Plate ${set.plate}`, set.nodes)) : sets[0].nodes)];
   gcode.panel = null;
+  gcode.loaded ||= sets.length > 0;
   applyGcode();
 }
 
@@ -629,6 +652,107 @@ function gcodeKey(e) {
   e.preventDefault();
   if (step[1] === null) showLines(set.layer + step[0]);
   else showLines(set.layer, set.line + step[1] * (e.shiftKey ? 10 : 1));
+  return true;
+}
+
+// ---- Machine code for a CNC machine (SPEC.md §2.14): the file's model is its stock, uncut and
+// hidden at first. The page reads the code, cuts the stock with it (cncview.js) and puts in
+// the tree what that gives: the stock as cut, the tool's path by tool, and the tool.
+const cnc = {
+  view: null, nodes: [], panel: null,
+  hidden: new Set(), // the keys of what this window's person hid; kept when the code reloads
+};
+
+async function loadCnc() {
+  if (!/\.cnc$/i.test(viewName)) return;
+  const { code, meta } = await (await fetchOk(`/api/cnc/${encodeURIComponent(viewName)}`)).json();
+  const was = cnc.view, all = !was || was.shown >= was.moves.lines.length;
+  const view = new CncView(code, meta);
+  if (!all) view.show(Math.min(was.shown, view.moves.lines.length)); // stay at the line shown
+  if (was) {
+    scene.remove(was.group);
+    was.dispose();
+  }
+  cnc.view = view;
+  scene.add(view.group);
+  const node = (key, name, object, color = null, children = []) => {
+    const n = { key, name, hidden: cnc.hidden.has(key), own: !!object, color, children,
+      toggle(shown) {
+        n.hidden = !shown;
+        if (shown) cnc.hidden.delete(key); else cnc.hidden.add(key);
+        if (object) object.visible = shown;
+      } };
+    if (object) object.visible = !n.hidden;
+    return n;
+  };
+  cnc.nodes = [
+    node('Cut stock', 'Cut stock', view.block, '#d6b98c'),
+    node('Path', 'Path', null, null, view.paths.map((p) => node(`Path / ${p.name}`, p.name, p.object, p.color))),
+    node('Tool', 'Tool', view.tool),
+  ];
+  if (!was) state.expanded.add('Path');
+  buildCncPanel();
+}
+
+// Carry out the code's first n lines.
+function showCode(n) {
+  if (!cnc.view) return;
+  cnc.view.show(n);
+  cnc.panel?.update();
+  render();
+}
+
+// What a saved sketch says of the code it was drawn over, if not all of it was carried out.
+function describeCnc() {
+  const view = cnc.view;
+  return view && view.shown < view.moves.lines.length ? `up to line ${view.shown} of ${view.moves.lines.length}` : null;
+}
+
+function buildCncPanel() {
+  const view = cnc.view, total = view.moves.lines.length;
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const box = el('div', 'tpv-frame-axis'), head = el('div', 'tpv-frame-head'), value = el('span', 'tpv-frame-value');
+  const range = Object.assign(el('input'), { type: 'range', step: 1, min: 0, max: total, id: 'tpv-cnc-line',
+    title: 'Carry the code out up to this line (← →)' });
+  head.append(el('span', 'tpv-frame-name', 'Line'), value);
+  box.append(head, range);
+  range.addEventListener('input', () => showCode(+range.value));
+  const source = el('pre', 'tpv-gcode-lines'), tool = el('p', 'tpv-gcode-note'), warnings = el('div', 'tpv-cnc-warnings');
+  source.id = 'tpv-cnc-source';
+  tool.id = 'tpv-cnc-tool';
+  warnings.id = 'tpv-cnc-warnings';
+  ui.cnc.replaceChildren(box, source, tool, warnings);
+  ui.cnc.hidden = ui.cncHead.hidden = false;
+  cnc.panel = {
+    update() {
+      range.value = view.shown;
+      value.textContent = `${view.shown} / ${total}`;
+      source.replaceChildren();
+      const at = Math.min(Math.max(view.shown - 1, 0), total - 1);
+      for (let n = Math.max(0, at - GCODE_AROUND); view.shown && n <= Math.min(total - 1, at + GCODE_AROUND); n++) {
+        const row = el('span', n === at ? 'now' : '', `${view.moves.lines[n].trimEnd()}\n`);
+        row.dataset.n = n + 1;
+        source.append(row);
+      }
+      const number = view.toolNow;
+      tool.textContent = number === null ? '' : toolName(number, view.meta.tools[number]);
+      warnings.replaceChildren(...view.warnings().map((text) => el('p', 'tpv-gcode-note stale', text)));
+    },
+  };
+  cnc.panel.update();
+}
+
+// The arrow keys in machine code: a line back or on, with Shift ten.
+function cncKey(e) {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!cnc.view || !step) return false;
+  e.preventDefault();
+  showCode(cnc.view.shown + step * (e.shiftKey ? 10 : 1));
   return true;
 }
 
@@ -803,6 +927,7 @@ async function load(mtime, { quiet = false } = {}) {
   applyPose();
   setTransparent(state.transparent);
   await loadGcode();
+  await loadCnc();
   renderPanel();
   state.mtime = mtime;
   state.loads += 1;
@@ -828,6 +953,7 @@ function updateStatus() {
   ui.status.className = `tpv-status ${cls}`;
   ui.undo.disabled = !state.undo.length;
   ui.clear.disabled = ink.empty;
+  ui.axes.classList.toggle('locked', !ink.empty); // turning would wipe the ink: the cube says so
   ui.save.disabled = !state.model;
   ui.perspective.disabled = sketching();
   ui.perspective.title = ui.perspective.disabled ? 'Sketching is done in the orthographic view'
@@ -948,21 +1074,20 @@ function setDrawing(on) {
 }
 
 // What the mouse's left button does over the view: 'draw', 'erase', or null to turn it.
-// The toolbar's tools, as on a drawing: pan, pen and erase, for the left button, or none
+// The toolbar's tools, as on a drawing: pen and erase, for the left button, or none
 // ('move'), when it does nothing. Choosing the one that is on switches it off.
 function setTool(tool) {
   if (tool === toolNow()) tool = 'move';
   if (tool === 'pick') state.prevTool = toolNow(); // back to it once a colour is picked
   if (tool === 'pen') setDrawing(true);
-  else setMouse(['erase', 'pan', 'pick'].includes(tool) ? tool : null);
+  else setMouse(['erase', 'pick'].includes(tool) ? tool : null);
 }
 function toolNow() {
-  return state.drawing ? 'pen' : state.erasing ? 'erase' : state.picking ? 'pick' : controls.leftPans ? 'pan' : 'move';
+  return state.drawing ? 'pen' : state.erasing ? 'erase' : state.picking ? 'pick' : 'move';
 }
 function setMouse(mode) {
   state.drawing = mode === 'draw';
   state.erasing = mode === 'erase';
-  controls.leftPans = mode === 'pan';
   state.picking = mode === 'pick';
   const tool = toolNow();
   for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
@@ -978,7 +1103,7 @@ function holdSpace(on) {
 }
 
 function updateCursor() {
-  ui.canvas.style.cursor = controls.space || controls.leftPans ? 'grab' : state.drawing || state.picking ? 'crosshair' : state.erasing ? ERASER_CURSOR : '';
+  ui.canvas.style.cursor = controls.space ? 'grab' : state.drawing || state.picking ? 'crosshair' : state.erasing ? ERASER_CURSOR : '';
 }
 
 // Ink in color; from: the path of the node it was picked from, if it was.
@@ -1127,13 +1252,13 @@ function sketchDocument() {
   for (const [prefix, uri] of Object.entries(NS)) svg.setAttributeNS('http://www.w3.org/2000/xmlns/', `xmlns:${prefix}`, uri);
   set(svg, { width: `${fmt(w)}mm`, height: `${fmt(h)}mm`, viewBox: `${fmt(a.x0)} ${fmt(-a.y1)} ${fmt(w)} ${fmt(h)}`,
              'tp:sketch-of': name, 'tp:saved': new Date().toISOString() });
-  const { hidden, shown } = hiddenAndShown(state.tree);
+  const { hidden, shown } = hiddenAndShown([...state.tree, ...cnc.nodes]);
   add(add(svg, 'metadata', {}), 'tp:view', {
     title: `${name}, ${lookName(back)}`, kind: 'model view',
     origin: vector(back.clone().multiplyScalar(inkPlanePoint(back).dot(back))), normal: vector(back), xdir: vector(right),
     area: [a.x0, a.y0, a.x1, a.y1].map((v) => fmt(v)).join(' '), hidden: hidden.length ? hidden.join('; ') : null,
     shown: shown.length ? shown.join('; ') : null, slices: describeSlices(), frame: frames.label, pose: sliders.label,
-    transparent: state.transparent ? 'true' : null, gcode: describeGcode(),
+    transparent: state.transparent ? 'true' : null, gcode: describeGcode(), code: describeCnc(),
   });
   const layer = (id, label) => add(svg, 'g', { id, 'inkscape:groupmode': 'layer', 'inkscape:label': label, transform: 'scale(1,-1)' });
   add(layer('tp-view', 'View'), 'image', {
@@ -1259,6 +1384,9 @@ function renderScreen() {
 // ---- Wiring
 
 ui.fit.addEventListener('click', () => frame(null));
+ui.upright.addEventListener('click', () => setUpright(!controls.upright));
+// How it starts depends on what the view shows: what lies on a machine's bed has z up.
+if (/\.(3mf|cnc)$/i.test(viewName)) setUpright(true);
 for (const b of document.querySelectorAll('[data-roll]')) b.addEventListener('click', () => { roll(+b.dataset.roll); b.blur(); });
 ui.edges.addEventListener('click', () => showEdges(!edges?.shown));
 ui.transparent.addEventListener('click', () => setTransparent(!state.transparent));
@@ -1302,7 +1430,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && key === 's') { e.preventDefault(); save(); return; }
   if (mod && key === 'z') { e.preventDefault(); undo(); return; }
   if (mod || e.altKey) return;
-  if (frames.key(e) || gcodeKey(e)) return;
+  if (frames.key(e) || gcodeKey(e) || cncKey(e)) return;
   const look = { 0: 'iso', 7: 'top', 1: 'front', 3: 'right' }[e.key];
   if (e.key === ' ') {
     e.preventDefault();
@@ -1313,7 +1441,6 @@ window.addEventListener('keydown', (e) => {
   else if (key === 't') setTransparent(!state.transparent);
   else if (key === 'o' && !sketching()) setPerspective(!state.perspective);
   else if (key === 'p') setTool('pen');
-  else if (key === 'h') setTool('pan');
   else if (key === 'i') setTool('pick');
   else if (key === 'x') setTool('erase');
   else if (key === 'escape') setTool('move');
@@ -1334,4 +1461,4 @@ tablet.connect();
 // For debugging from the console and for tests/test_browser.py.
 window.tracepaper3d = { THREE, scene, camera, controls, state, ready, frame, roll, LOOKS, toScene, CLIENT, tablet, flatten,
   showEdges, setTransparent, setPerspective, viewCamera, slices, ink, pen, save, undo, setDrawing, viewArea,
-  frames, sliders, renderScreen, setMouse, setTool, partAt, gcode, showLines };
+  frames, sliders, renderScreen, setMouse, setTool, partAt, gcode, showLines, cnc, showCode, setUpright, viewAxes };

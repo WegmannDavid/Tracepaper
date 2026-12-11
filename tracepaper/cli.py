@@ -13,7 +13,7 @@ def main(argv=None) -> None:
     view = commands.add_parser("view", help="open a project's views (scenes, drawings of them, slicer projects) "
                                             "in the viewer")
     view.add_argument("path", nargs="?", default=".",
-                      help="the build folder, whose .step scenes, .plot.json plots, .3mf slicer projects, and older "
+                      help="the build folder, whose .step scenes, .plot.json plots, .3mf slicer projects, .cnc machine code, and older "
                            ".svg sheets and .glb models it shows (in subfolders too), or one view to open directly")
     view.add_argument("--port", type=int, default=7310, help="port to serve on (default 7310, or a free one)")
     view.add_argument("--no-browser", action="store_true", help="don't open a browser")

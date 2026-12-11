@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from tracepaper import plate
+from tracepaper.cnc import save_cnc
 from tracepaper.model import mark_hidden, write_glb
 from tracepaper.pen import screen_size, tablet_size
 from tracepaper.server import make_server
@@ -240,6 +241,11 @@ class ViewerInFirefox(unittest.TestCase):
         # One with the G-code of a trial slice beside it.
         write_3mf(cls.dir / "sliced.3mf", [("square.stl", (110, 110, 0.2), 20, 1)])
         (cls.dir / "sliced.3mf.plate_1.gcode").write_text(GCODE)
+        # Machine code: a slot with an end mill, then a line with a V bit; and a rapid move through the block.
+        save_cnc(cls.dir / "slot.cnc", "G21 G90\nT1 M6\nG0 X10 Y15 Z5\nG1 Z-2 F200\nG1 X30\nG0 Z5\nT2 M6\n"
+                 "G0 X10 Y25\nG1 Z-1\nG1 X30\nG0 Z5\nG81 X5 Y5 Z-3 R1\nG80\nG0 X20 Y5 Z-1\nM30\n",
+                 {"stock": {"box": [0, 0, -10, 40, 30, 0]},
+                  "tools": {"1": {"shape": "flat", "diameter": 6}, "2": {"shape": "vee", "diameter": 8, "angle": 90}}})
         # A model whose parts are a single mesh each, as many programs write them: a slab and a block on it.
         single = plate._Glb()
         for name, box in (("slab", plate._box(0, 0, -2, 200, 200, 0)), ("block", plate._box(50, 50, 0, 60, 60, 10))):
@@ -297,7 +303,7 @@ class ViewerInFirefox(unittest.TestCase):
                                                 "args": []})
         base = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.m.call("WebDriver:Navigate", {"url": f"{base}/view/{quote(view)}" if view else self.server.url})
-        if view and view.endswith((".glb", ".3mf")):
+        if view and view.endswith((".glb", ".3mf", ".cnc")):
             self.assertTrue(self.m.run("until(() => !!window.tracepaper3d?.state.model, done);"))
         else:
             self.assertTrue(self.m.run(f"until(() => window.tracepaper && tp.state.root && tp.state.name"
@@ -442,6 +448,77 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertTrue(1 <= near <= 3, near)
         self.assertLessEqual(abs(close - near), 1)
 
+    def test_machine_code(self):
+        self.open_viewer("slot.cnc")
+        got = self.m.run("""
+            const t = window.tracepaper3d, $ = (id) => document.getElementById(id);
+            const row = (name) => [...document.querySelectorAll('#tpv-layers .tpv-layer')].find(
+              (r) => r.querySelector('.tpv-node-name').textContent === name);
+            const rows = () => [...document.querySelectorAll('#tpv-layers .tpv-layer')].map((r) => [
+              r.querySelector('.tpv-node-name').textContent, r.querySelector('.tpv-eye').dataset.state]);
+            const view = () => t.cnc.view;
+            const at = (x, y) => { const c = view().cut; return c.heights[Math.round((y - c.y0) / c.dy) * c.nx + Math.round((x - c.x0) / c.dx)]; };
+            const shown = () => ({ line: $('tpv-cnc-line').value, max: $('tpv-cnc-line').max,
+              now: document.querySelector('#tpv-cnc-source .now')?.textContent.trim() ?? null, tool: $('tpv-cnc-tool').textContent,
+              warnings: [...document.querySelectorAll('#tpv-cnc-warnings p')].map((p) => p.textContent),
+              slot: at(20, 15), vee: at(20, 25), drawn: view().paths.map((p) => p.object.geometry.drawRange.count / 2),
+              toolAt: view().tool.children.map((o) => o.position.toArray()) });
+            (async () => {
+              await t.ready;
+              const out = { rows: rows(), panel: $('tpv-cnc').hidden, all: shown(), block: view().block.visible,
+                            upright: [t.controls.upright, $('tpv-upright').getAttribute('aria-pressed')] };
+              $('tpv-cnc-line').value = 5;  // the slot only
+              $('tpv-cnc-line').dispatchEvent(new Event('input'));
+              out.slot = shown();
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+              out.next = shown().line;
+              $('tpv-cnc-line').value = 0;
+              $('tpv-cnc-line').dispatchEvent(new Event('input'));
+              out.none = shown();
+              t.showCode(10);
+              row('Rapid moves').querySelector('.tpv-eye').click();
+              out.hid = [view().paths.map((p) => p.object.visible), rows().filter((r) => r[1] !== 'visible')];
+              const canvas = $('tpv-canvas'), r = canvas.getBoundingClientRect();
+              const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+                bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1,
+                clientX: r.left + r.width * x, clientY: r.top + r.height * y }));
+              t.setTool('pen');
+              send('pointerdown', 0.4, 0.4); send('pointermove', 0.5, 0.45); send('pointermove', 0.6, 0.5); send('pointerup', 0.6, 0.5);
+              t.setTool('move');
+              await t.save();
+              return out;
+            })().then(done, (e) => done({ error: String(e) }));
+        """)
+        self.assertNotIn("error", got)
+        self.assertEqual(got["rows"], [["Stock", "hidden"], ["Cut stock", "visible"], ["Path", "visible"],
+                                       ["T1 · 6 mm end mill", "visible"], ["T2 · 8 mm V bit, 90°", "visible"],
+                                       ["Rapid moves", "visible"], ["Tool", "visible"]])
+        self.assertEqual((got["panel"], got["block"]), (False, True))
+        self.assertEqual(got["upright"], [True, "true"])  # machine code starts with z kept up
+        near = lambda got, want: self.assertEqual([round(v, 3) for v in got], want)  # noqa: E731
+        # All of it carried out: both cuts, and what is wrong in it.
+        all_ = got["all"]
+        self.assertEqual((all_["line"], all_["max"], all_["tool"]), ("16", "16", "T2 · 8 mm V bit, 90°"))
+        near([all_["slot"], all_["vee"]], [-2, -1])
+        self.assertEqual(all_["drawn"], [2, 2, 4])
+        self.assertEqual(all_["warnings"], ["Rapid moves go through the stock: line 14.", "Not shown: G81 (1×)."])
+        near(all_["toolAt"][0], [20, -1, -5])  # where the last move ends; the view is y up
+        # Up to a line: the slot is cut, the V bit's line not yet, and no rapid move has gone wrong.
+        slot = got["slot"]
+        self.assertEqual((slot["line"], slot["now"], slot["tool"], slot["drawn"]), ("5", "G1 X30", "T1 · 6 mm end mill", [2, 0, 0]))
+        near([slot["slot"], slot["vee"]], [-2, 0])
+        self.assertEqual(slot["warnings"], ["Not shown: G81 (1×)."])
+        self.assertEqual(got["next"], "6")
+        none = got["none"]
+        self.assertEqual((none["now"], none["tool"], none["drawn"], none["toolAt"]), (None, "", [0, 0, 0], []))
+        near([none["slot"], none["vee"]], [0, 0])
+        self.assertEqual(got["hid"], [[True, True, False], [["Stock", "hidden"], ["Path", "partial"], ["Rapid moves", "hidden"]]])
+        # A sketch over it says how far the code was carried out, and what was hidden.
+        view = ET.parse(self.dir / "slot.cnc.sketch.svg").getroot().find(f"{SVG}metadata/{TP}view")
+        self.assertEqual(view.get("code"), "up to line 10 of 16")
+        self.assertEqual(view.get("hidden"), "Stock; Path / Rapid moves")
+        (self.dir / "slot.cnc.sketch.svg").unlink()
+
     def test_gcode_of_a_slicer_project(self):
         self.open_viewer("plate.3mf")
         rows = """[...document.querySelectorAll('#tpv-layers .tpv-layer')].map((r) => r.querySelector('.tpv-node-name').textContent)"""
@@ -464,9 +541,14 @@ class ViewerInFirefox(unittest.TestCase):
               values: [...document.querySelectorAll('#tpv-gcode .tpv-frame-value')].map((v) => v.textContent) });
             (async () => {
               await t.ready;  // the page has read the G-code by then
-              // Hidden at first, and nothing made for it yet.
+              // Shown from the start, folded.
               const out = { before: { rows: rows(), piece: piece(), panel: $('tpv-gcode').hidden, made: !!t.gcode.sets[0].path } };
-              row('G-code').querySelector('.tpv-eye').click();  // all of it
+              // A slicer project starts transparent; the button turns it off as anywhere.
+              out.transparent = [t.state.transparent, $('tpv-transparent').getAttribute('aria-pressed')];
+              out.upright = [t.controls.upright, $('tpv-upright').getAttribute('aria-pressed')];  // and with z kept up
+              $('tpv-transparent').click();
+              out.transparent.push(t.state.transparent);
+              $('tpv-transparent').click();
               row('G-code').querySelector('.tpv-twisty').click();
               out.on = { rows: rows(), piece: piece(), panel: $('tpv-gcode').hidden, slices: $('tpv-slices').hidden,
                          group: t.gcode.sets[0].path.group.visible,
@@ -511,8 +593,8 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertNotIn("error", got)
         # Two nodes beside the plate: the pieces, listed, and the G-code, hidden and folded.
         self.assertEqual(got["before"], {"rows": [["Plate", None, "visible"], ["Pieces", None, "visible"], ["square", None, "visible"],
-                                                  ["Build volume", None, "hidden"], ["G-code", None, "hidden"]],
-                                         "piece": True, "panel": True, "made": False})
+                                                  ["Build volume", None, "hidden"], ["G-code", None, "visible"]],
+                                         "piece": True, "panel": False, "made": True})
         on = got["on"]
         # Its kinds of line, with the filament each takes; the pieces stay as they are.
         self.assertEqual(on["rows"][4:], [["G-code", None, "visible"], ["Custom", "0.02 m", "visible"],
@@ -534,6 +616,8 @@ class ViewerInFirefox(unittest.TestCase):
         near(rod["across"], [0, 0, 0.42])
         self.assertEqual(rod["color"], "ff7d38")
         self.assertEqual((got["first"]["layer"], got["first"]["line"], got["first"]["max"]), ("1", str(walls + 1), str(walls + 1)))
+        self.assertEqual(got["transparent"], [True, "true", False])
+        self.assertEqual(got["upright"], [True, "true"])
         self.assertEqual(got["first"]["counts"], [[1, True], [walls, True], [0, True]])
         self.assertEqual(got["two"]["counts"], [[1, True], [1, True], [0, True]])
         self.assertEqual(got["two"]["now"], "G1 X120 Y100 E.7")
@@ -592,6 +676,7 @@ class ViewerInFirefox(unittest.TestCase):
             img.src = canvas.toDataURL();
         """
         cut = self.m.run("""
+            window.tracepaper3d.setTransparent(false);  // a slicer project starts transparent
             const row = document.querySelector('.tpv-slice[data-axis="x"]');
             row.querySelector('input[type="checkbox"]').click();
             const at = row.querySelector('input[type="number"]');
@@ -828,7 +913,7 @@ class ViewerInFirefox(unittest.TestCase):
             drag(0, 0.5, 0.45, 0.6, 0.7);
             const leftIdle = t.camera.quaternion.equals(still[0]) && t.camera.position.equals(still[1]);
             for (const [name, button, keys, space, tool] of [['middle', 1, {}], ['shift', 0, { shiftKey: true }],
-                                                             ['space', 0, {}, true], ['pan tool', 0, {}, false, 'pan']]) {
+                                                             ['space', 0, {}, true], ['shift right', 2, { shiftKey: true }]]) {
               if (tool) document.querySelector(`[data-tool=${tool}]`).click();
               if (space) window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
               const before = onScreen(), zoom = t.camera.zoom, turn = t.camera.quaternion.clone();
@@ -839,8 +924,49 @@ class ViewerInFirefox(unittest.TestCase):
               panned[name] = [after[0] - before[0], after[1] - before[1], t.camera.zoom / zoom,
                               t.camera.quaternion.angleTo(turn)];
             }
-            done({ tip, roll, ctrl, fitKeepsRoll, leftIdle, panned, pointer: [r.width * 0.1, r.height * 0.2] });
+            // Z up, above the cube: a turntable. A rolled view stands upright at once; drags keep CAD's z up on
+            // screen (the view's right stays level), sideways ones turning about it, and up/down ones stop
+            // looking straight down; the quarter turns do nothing meanwhile.
+            const startsOff = t.controls.upright;  // a scene or model starts as a trackball
+            const upright = {}, zOnScreen = () => { const { right, up } = t.viewAxes(); return [right.y, up.y]; };
+            t.frame(t.LOOKS.iso);
+            t.roll(1);
+            upright.rolled = zOnScreen();
+            document.getElementById('tpv-upright').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            upright.on = [t.controls.upright, document.getElementById('tpv-upright').getAttribute('aria-pressed'), ...zOnScreen()];
+            const eye = () => t.camera.position.clone().sub(t.controls.target).normalize();
+            const e0 = eye();
+            drag(2, 0.3, 0.5, 0.55, 0.5);  // sideways
+            const e1 = eye();
+            upright.sideways = [e1.y - e0.y, Math.atan2(e0.x, e0.z) - Math.atan2(e1.x, e1.z), ...zOnScreen()];
+            t.roll(1);
+            upright.noRoll = zOnScreen();
+            drag(2, 0.5, 0.1, 0.5, 0.95);  // far down: over the top, and no further
+            drag(2, 0.5, 0.1, 0.5, 0.95);
+            upright.top = eye().toArray();
+            drag(2, 0.5, 0.6, 0.5, 0.5);  // and back off it: upright again
+            upright.back = [eye().y, ...zOnScreen()];
+            document.getElementById('tpv-upright').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            upright.off = t.controls.upright;
+            t.frame(t.LOOKS.iso);
+            done({ tip, roll, ctrl, fitKeepsRoll, leftIdle, panned, upright, startsOff, width: r.width / r.height, pointer: [r.width * 0.1, r.height * 0.2] });
         """)
+        up = moves["upright"]
+        near = lambda got, want: [self.assertAlmostEqual(g, w, places=5, msg=(got, want)) for g, w in zip(got, want)]  # noqa: E731
+        self.assertAlmostEqual(abs(up["rolled"][0]), 0.8165, places=3)  # rolled: z lies sideways on screen
+        self.assertEqual(up["on"][:2], [True, "true"])
+        near(up["on"][2:], [0, 0.8165])
+        near(up["sideways"][:1], [0])  # no higher or lower
+        # A quarter of the view's width to the right: the eye goes left round z, the view's height being half a turn.
+        self.assertAlmostEqual(up["sideways"][1], math.pi * 0.25 * moves["width"], delta=0.01)
+        near(up["sideways"][2:], [0, 0.8165])
+        near(up["noRoll"], [0, 0.8165])
+        near(up["top"], [0, 1, 0])
+        self.assertLess(up["back"][0], 0.999)
+        self.assertAlmostEqual(up["back"][1], 0, places=6)
+        self.assertGreater(up["back"][2], 0)
+        self.assertFalse(up["off"])
+        self.assertFalse(moves["startsOff"])
         for name, axis in (("tip", 0), ("roll", 2), ("ctrl", 0)):
             turn = moves[name]
             self.assertGreater(turn["angle"], 0.05, name)
@@ -1246,7 +1372,13 @@ class ViewerInFirefox(unittest.TestCase):
         got = self.m.run(model3d + """
             t.frame(t.LOOKS.right);
             document.querySelector('[data-tool=pen]').click();  // Pen: the mouse draws
+            // The cube is locked while there is ink, not while Pen is on: the lock shows over it, the cube faded.
+            const axes = document.getElementById('tpv-axes');
+            const lock = () => [axes.classList.contains('locked'), getComputedStyle(axes.querySelector('.tpv-lock')).display,
+                                getComputedStyle(document.getElementById('tpv-cube')).opacity];
+            const locks = [lock()];
             drag(at([100, 20, 30]), at([100, 80, 70]));
+            locks.push(lock());
             const d = layer.lastElementChild.getAttribute('d');
             // While there is ink, turning the view asks first; saying no keeps both.
             document.querySelector('[data-tool=pen]').click();  // Pen off again
@@ -1262,7 +1394,7 @@ class ViewerInFirefox(unittest.TestCase):
             canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true, cancelable: true, clientX: w.x, clientY: w.y }));
             const status = () => document.getElementById('tpv-status').textContent;
             const unsaved = status(), off = offModel(20, 30, [100, 20, 30]);
-            t.save().then(() => done({ d, asked, kept, strokes: layer.children.length, off, zoom: t.camera.zoom,
+            t.save().then(() => done({ d, asked, kept, locks, strokes: layer.children.length, off, zoom: t.camera.zoom,
                                        unsaved, saved: status(), dirty: t.state.dirty }));
         """)
         pts = [float(v) for v in got["d"].replace("M", " ").replace("L", " ").split()]
@@ -1270,6 +1402,7 @@ class ViewerInFirefox(unittest.TestCase):
             for g, w in zip(got_xy, want):
                 self.assertAlmostEqual(g, w, delta=0.3)
         self.assertEqual((got["asked"], got["kept"], got["strokes"]), (2, True, 1))
+        self.assertEqual(got["locks"], [[False, "none", "1"], [True, "block", "0.3"]])
         self.assertGreater(got["zoom"], 1.1)  # zoomed in
         self.assertLess(got["off"], 0.5)
         self.assertEqual((got["unsaved"], got["saved"], got["dirty"]),
@@ -1995,8 +2128,7 @@ class ViewerInFirefox(unittest.TestCase):
             out.right = panned(2);
             tp.setTool('move');
             out.left = panned(0);  // the left button alone doesn't move the sheet
-            document.querySelector('[data-tool=pan]').click();
-            out.panTool = [panned(0), tp.state.tool];  // with Pan it does
+            out.shiftRight = [panned(2, { shiftKey: true }), !!document.querySelector('[data-tool=pan]')];  // without a middle button
             tp.setTool('measure');
             const pick = (x, y) => { const p = screen(tp.state.ref, x, y); tp.measure.pick(p.x, p.y); };
             pick(0, 0); pick(40, 0);
@@ -2012,7 +2144,7 @@ class ViewerInFirefox(unittest.TestCase):
                 self.assertEqual(moved, [30, 20, 1], (tool, way))
         self.assertEqual(got["ink"], 0)
         self.assertEqual(got["left"], [0, 0, 1])
-        self.assertEqual(got["panTool"], [[30, 20, 1], "pan"])
+        self.assertEqual(got["shiftRight"], [[30, 20, 1], False])
         self.assertEqual(got["right"], [0, 0, 1])
         self.assertEqual((got["picked"], got["clearedByClick"]), (2, 0))
 

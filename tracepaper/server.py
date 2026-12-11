@@ -28,15 +28,16 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import motion, plate, plots
+from . import cnc, motion, plate, plots
 from . import views as scenes
 from .pen import PenHub
 
 SVG_NS = "http://www.w3.org/2000/svg"
 SKETCH_SUFFIX = ".sketch.svg"
 # A slicer's project (.3mf) is shown as a model: its plate and pieces (plate.py). A scene
-# (.step) is shown as a model, or as a sheet if it is 2D, and its views as sheets.
-KINDS = {".svg": "sheet", ".glb": "model", ".3mf": "model", ".step": "scene", ".stp": "scene"}
+# (.step) is shown as a model, or as a sheet if it is 2D, and its views as sheets. Machine
+# code (.cnc) is shown as a model: its stock, which the page cuts (cnc.py).
+KINDS = {".svg": "sheet", ".glb": "model", ".3mf": "model", ".cnc": "model", ".step": "scene", ".stp": "scene"}
 MODEL_SUFFIXES = {suffix for suffix, kind in KINDS.items() if kind != "sheet"}
 SKIP_DIRS = {"node_modules", "__pycache__", "venv"}
 MAX_SKETCH_BYTES = 50 * 1024 * 1024
@@ -77,6 +78,8 @@ class View:
         a slicer project when the G-code beside it does."""
         if self.path.suffix.lower() == ".3mf":
             return [self.path, *(f for _, f in plate.gcode_files(self.path))]
+        if cnc.is_cnc(self.path):
+            return [self.path, cnc.meta_path(self.path)]
         if not self.scene:
             return [self.path]
         try:
@@ -383,6 +386,8 @@ class ViewerServer(ThreadingHTTPServer):
         if view.scene:
             return self.scenes.output(view, frame, pose)
         path = view.path
+        if cnc.is_cnc(path):
+            return cnc.stock_glb(path)
         if path.suffix.lower() != ".3mf" and not view.plot:
             return path.read_bytes()
         stat = path.stat()
@@ -513,6 +518,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({})
             try:
                 return self._json(self.server.scenes.motion(view))
+            except ValueError as e:
+                return self._error(422, str(e))
+        if path.startswith("/api/cnc/"):
+            view = self._view(unquote(path[len("/api/cnc/"):]))
+            if view is None or not cnc.is_cnc(view.path):
+                return self._error(404, "no such machine code")
+            try:  # the code as it goes to the machine, and what its .tp.json says of it
+                return self._json({"meta": cnc.read_meta(view.path),
+                                   "code": view.path.read_text(encoding="utf-8", errors="replace")})
+            except FileNotFoundError:
+                return self._error(404, "the view's file is gone")
             except ValueError as e:
                 return self._error(422, str(e))
         if path.startswith("/api/gcode/"):
@@ -700,7 +716,7 @@ def make_server(target: Path, port: int = 0, pen=None) -> ViewerServer:
         if initial.endswith(SKETCH_SUFFIX):
             initial = view_of_sketch(initial)
     else:
-        raise SystemExit(f"tracepaper: {target} is not a directory, a .step, .svg, .glb or .3mf file")
+        raise SystemExit(f"tracepaper: {target} is not a directory, a .step, .svg, .glb, .3mf or .cnc file")
     try:
         return ViewerServer(("127.0.0.1", port), directory, initial, pen)
     except OSError:

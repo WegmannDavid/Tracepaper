@@ -16,6 +16,7 @@ MUST, SHOULD and MAY are used as in RFC 2119.
 | `<name>.plot.json` | the AI's build | a plot: curves and values over axes, drawn as a sheet (§2.12) |
 | `<view>.sketch.svg` | the viewer, when the person presses Save | the view as it was on screen, plus their ink (§3) |
 | `<name>.3mf` | the AI's build, with the slicer's command line | a slicer project, shown in 3D (§2.9) |
+| `<name>.cnc`, `<name>.cnc.tp.json` | the AI's build, with a CAM tool | machine code for a CNC machine, and the stock and tools it is for; shown in 3D as the stock cut (§2.14) |
 | `<name>.3mf.plate_<N>.gcode` | the AI's build, from a trial slice | a plate's G-code, shown in its project's 3D view (§2.9); not a view of its own |
 
 - **The build folder.** The views live in the folder the build writes its output to, such as `build/`, among that output (STL files, caches), in subfolders that group them by what they're for. The viewer shows the folder as a tree of its views and subfolders, empty ones too (§5); other files are left out, as are folders whose names start with a dot. Every `.step`, `.plot.json`, `.3mf`, `.svg` and `.glb` file there is taken for a view, so the build's other files MUST NOT end in those; STEP files for other uses go in a dot folder or elsewhere.
@@ -213,8 +214,9 @@ A slicer project is a 3MF file (`.3mf`) as OrcaSlicer or Bambu Studio saves it: 
 - **What it looks like:** pieces in their filament's colour, shaded flat as slicers show meshes, with edges where the surface folds by more than 25°. The plate is drawn 2 mm thick below z = 0, and the part of it the printer keeps for itself (`bed_exclude_area`) in orange.
 - **Coordinates** are the slicer's: millimetres, z up, the plate's origin as in `printable_area`. Fronts face −y.
 - **Checking it without a browser:** `tracepaper render <name>.3mf` draws it from above (each plate, the part the printer keeps for itself, and what of each piece faces up, in its filament's colour, outlined and named) and lists each piece's size, height and plate, saying which are off their plate's printable area, over the part the printer keeps for itself, or taller than `printable_height`.
+- A project with G-code beside it opens with the G-code shown, and every project's view starts transparent, so that it shows inside the pieces; the person turns either off as in any 3D view.
 - **G-code**, optional: beside the project, the build can put the G-code of a trial slice of it, one file for each plate it sliced: `<name>.3mf.plate_<N>.gcode`, with the plates counted from 1 as the slicer counts them. The file is the slicer's own output, unchanged, for OrcaSlicer and Bambu Studio `Metadata/plate_<N>.gcode` out of a sliced copy of the project. It is not a view of its own and the project page doesn't list it.
-  - **What the viewer shows:** with such a file, the tree has `G-code` beside `Pieces`, hidden at first, and inside it the kinds of line the printer lays down (`Outer wall`, `Sparse infill`, `Support`, …), each with the filament it takes; under `Plate 1`, `Plate 2`, … if several plates have G-code. Shown, each line is a bead swept along it, as wide and as high as the slicer says, in a colour for its kind. The pieces stay as the tree has them, so the person hides `Pieces` to see the G-code alone. While any G-code shows, the panel has the layer and the line in it to show the print up to, the file's lines there, the print's time as the file gives it, and the filament it takes.
+  - **What the viewer shows:** with such a file, the tree has `G-code` beside `Pieces`, shown from the start and folded, and inside it the kinds of line the printer lays down (`Outer wall`, `Sparse infill`, `Support`, …), each with the filament it takes; under `Plate 1`, `Plate 2`, … if several plates have G-code. Shown, each line is a bead swept along it, as wide and as high as the slicer says, in a colour for its kind. The pieces stay as the tree has them, so the person hides `Pieces` to see the G-code alone. While any G-code shows, the panel has the layer and the line in it to show the print up to, the file's lines there, the print's time as the file gives it, and the filament it takes.
   - **What the viewer reads:** the moves that push filament in while moving (`G1`, and `G2`/`G3` arcs with `I` and `J`), with `G90`/`G91`, `M82`/`M83` and `G92`; travel, retractions and wipes aren't shown. From the slicer's comments, what a line is part of (`; FEATURE: Outer wall`, or `;TYPE:`), its bead's width and height (`; LINE_WIDTH:`, `; LAYER_HEIGHT:`, or `;WIDTH:`, `;HEIGHT:`), and where layers start (`; CHANGE_LAYER`, `; Z_HEIGHT:`, or `;LAYER_CHANGE`, `;Z:`). Without those comments everything is one kind of line in one layer, a nozzle's width wide.
   - **Coordinates** are those of the file's own plate; the viewer moves a later plate's G-code to where the slicer shows that plate. A slicer writes where the printer's head goes, which is the plate's coordinates less the nozzle's offset (`; extruder_offset = 0x2` among the file's settings, 2 mm in y for a Bambu Lab X1 or P1): the viewer adds the first nozzle's offset back, so the lines lie where the pieces are.
   - **How current it is:** the G-code is the build's trial slice, with the build's settings. The project itself stays unsliced, and settings the person changes in the slicer print differently; the view says when it was sliced, and warns if the project file is newer than it. A build that writes the project again writes its G-code again after it, or deletes it.
@@ -394,6 +396,41 @@ The viewer (informative):
 
 `tracepaper render scene.step#view --pose "opening=30 handle=90"` draws a view with the sliders there (the others where they start), and says what is wrong with them.
 
+### 2.14 Machine code for a CNC machine
+
+`<name>.cnc` is G-code for a mill or router, **exactly as it goes to the machine**: the build writes it with whatever CAM tool the project uses, for the project's machine, and the person copies or sends that file. The file alone doesn't say what it cuts or with what, so beside it the build writes `<name>.cnc.tp.json`:
+
+```json
+{
+  "title": "Finger pull, test piece",
+  "source": "examples/cabinet/make_cnc.py",
+  "regenerate": "python3 examples/cabinet/make_cnc.py",
+  "stock": { "box": [0, 0, -18, 150, 100, 0] },
+  "tools": {
+    "1": { "shape": "flat", "diameter": 6 },
+    "2": { "shape": "ball", "diameter": 8 },
+    "3": { "shape": "vee", "diameter": 12, "angle": 90 }
+  }
+}
+```
+
+- `stock` (required): the block the code cuts, as `box`, its lowest and highest corner `[x0, y0, z0, x1, y1, z1]` in mm, **in the code's own coordinates**: where the block lies once the machine's work origin is set as the code expects. A block with the origin at its front left top corner has its top at z = 0.
+- `tools` (required): each tool the code calls, by its number (`"1"` for `T1`): `shape`, one of `flat` (an end mill), `ball` (a ball nose) and `vee` (a V bit, to a point), its `diameter` in mm, and for `vee` the `angle` between its edges, in degrees.
+- `title`, `source`, `regenerate`: as for a scene (§2.3).
+
+The viewer shows the `.cnc` file as a 3D view. It:
+
+- reads the code: rapid moves (`G0`), cuts in straight lines (`G1`) and in arcs in the XY plane (`G2`, `G3`, with `I` `J` or `R`, also as a helix), in mm or inches (`G21`, `G20`), absolute or relative (`G90`, `G91`), tool changes (`T`, taking effect at `M6` if the file uses `M6` anywhere, else at once), comments in brackets or after `;`, line numbers, a program number;
+- cuts the stock with every cutting move, on a grid of at most 700 points along the block's longer side, from above only: the block as a height at each point, so an undercut can't be shown;
+- puts in the tree **Stock** (the uncut block, hidden at first), **Cut stock**, **Path** with each tool's cuts and the rapid moves (dashed), and **Tool**, standing where the last move shown ends;
+- has a *Line* slider (and `←` `→`, with Shift ten lines) that carries the code out up to a line of the file, with the file's lines around it and the tool at work;
+- says, for the lines carried out, which **rapid moves go through the stock**, which **cuts go below it**, and which tools the `.tp.json` doesn't give; and what the code has that it **doesn't show**, by code and count: drilling cycles (`G81`–`G89`, `G73`…), other planes (`G18`, `G19`), cutter compensation (`G41`, `G42`), turned, scaled or polar coordinates, and moves in the machine's own coordinates (`G28`, `G30`, `G53`), after which it shows nothing until the code says where the tool is in x, y and z again;
+- writes into a sketch file's `tp:view`, if not all of the code was carried out, `code="up to line 52 of 112"`; the tree's paths in `hidden` are `Stock`, `Cut stock`, `Path / <tool>`, `Path / Rapid moves`, `Tool`.
+
+The viewer knows nothing of the machine: its travel, its controller's dialect, clamps, the tools' lengths, feeds and speeds. A view that looks right says the moves cut that shape from that block, not that the code is safe to run.
+
+`tracepaper.cnc.save_cnc(path, code, meta)` checks `meta` and writes both files, each under another name first.
+
 ## 3. Sketch files
 
 When the person presses Save on a view, the viewer writes `<view>.sketch.svg` next to the scene: `bracket.step#section-a.sketch.svg` on a named view, `bracket.step#x=12.5.sketch.svg` on a section opened from the 3D view, `profile.step.sketch.svg` on a 2D scene, and `bracket.step.sketch.svg` over a scene's 3D view (§3.1).
@@ -458,6 +495,7 @@ If the result isn't right, the person sketches again or says so, and the loop re
 - moves a scene's parts by its sliders (§2.13), live in 3D and in sections, the same in every window of the scene;
 - steps through a scene's frames (§2.10) and shows its fields (§2.11), in the panel;
 - draws plots (§2.12), and reads their values under the pointer;
+- shows machine code for a CNC machine as the stock it cuts, cut up to any line of the file, with the tool's path (§2.14);
 - shows a slicer project's pieces on their plates and, from its tree, the G-code beside it as the lines the printer lays down, layer by layer (§2.9);
 - can take ink from a drawing tablet, such as a reMarkable 2, which the person connects and disconnects in a view's window; connecting takes the tablet from any other viewer that has it. The tablet covers the current view of the window the person used last with the mouse, fitted at one scale for both axes. A tablet with a screen shows the view, lined up with the pen: a drawing, or a 3D view while the person sketches on it (kept orthographic while the pen draws in it), and otherwise only the frame of where the pen draws;
 - writes the sketch file on Save (§3), and clears the ink once the AI has deleted that file;

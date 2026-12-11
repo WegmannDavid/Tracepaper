@@ -15,3 +15,4 @@ dist/
 examples/cabinet/*.step
 examples/cabinet/*.tp.json
 examples/cabinet/print/
+examples/cabinet/*.cnc

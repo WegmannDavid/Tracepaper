@@ -667,7 +667,7 @@ function setHover(el) {
 function updateCursor() {
   const t = gesture?.type;
   ui.stage.style.cursor = t === 'pan' || t === 'pinch' || t === 'drag' ? 'grabbing'
-    : spaceHeld || state.tool === 'pan' ? 'grab'
+    : spaceHeld ? 'grab'
     : state.tool === 'erase' ? ERASER_CURSOR
     : state.tool === 'pen' || state.tool === 'pick' || state.tool === 'measure' ? 'crosshair'
     : hover ? 'grab' : 'default';
@@ -755,7 +755,8 @@ function onPointerDown(e) {
     // A pen's eraser end erases, whatever the tool; so does the mouse with Erase.
     gesture = { type: 'erase', id: e.pointerId, removed: [] };
     ink.eraseAt(e.clientX, e.clientY, gesture.removed);
-  } else if (e.button === 1 || (e.button === 0 && (spaceHeld || e.shiftKey || state.tool === 'pan'))) {
+  } else if (e.button === 1 || (e.button === 2 && e.shiftKey) || (e.button === 0 && (spaceHeld || e.shiftKey))) {
+    // The middle button pans; without one, Shift + the right button does.
     gesture = startPan(e);
   } else if (e.button !== 0) {
     // The right button does nothing on a drawing (in 3D it turns the view), but in Measure it
@@ -1034,7 +1035,7 @@ ui.picked = picker.picked;
 ui.picked.addEventListener('click', usePicked);
 ui.swatches.append(ui.picked, picker.pipette);
 
-// Pan, Pen and Erase switch off again when chosen once more: then the left button only moves labels ('move').
+// Pen and Erase switch off again when chosen once more: then the left button only moves labels ('move').
 const toggleTool = (tool) => setTool(state.tool === tool ? 'move' : tool);
 for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => toggleTool(b.dataset.tool));
 ui.undo.addEventListener('click', undo);
@@ -1081,7 +1082,6 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (!spaceHeld) { spaceHeld = true; setHover(null); updateCursor(); }
   } else if (key === 'p') toggleTool('pen');
-  else if (key === 'h') toggleTool('pan');
   else if (key === 'x') toggleTool('erase');
   else if (key === 'i') setTool('pick');
   else if (key === 'escape' && state.tool === 'pick') setTool(state.prevTool);
