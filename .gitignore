@@ -11,5 +11,7 @@ dist/
 # The slicer's working folder, when an example lays out a print.
 .slicer/
 
-# The example's G-code: 5 MB, written again by examples/cabinet/make_print.py.
-examples/cabinet/print/*.gcode
+# The cabinet example's build: written by its make_views.py and make_print.py.
+examples/cabinet/*.step
+examples/cabinet/*.tp.json
+examples/cabinet/print/
