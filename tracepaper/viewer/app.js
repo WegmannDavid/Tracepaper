@@ -18,7 +18,7 @@ import {
   SVG_NS, allNodes, buildTree, colourAt, ensureInkLayer, fontSizeOf as fontSizeIn, growViewBox, inkBounds,
   hideByVisibility, inkLayerOf, isHidden, isNode, labelOf, parseSvg, pathOf, setHidden,
 } from './sheetdoc.js';
-import { renderTree } from './tree.js';
+import { foldable, renderTree } from './tree.js';
 
 const REF_ID = 'tpv-ref';
 const HIT_PX = 8;         // how close the pointer must be to grab a label
@@ -572,6 +572,7 @@ function renderLayers() {
     },
     mark: (node) => (node.el === state.ink ? 'tpv-ink' : ''),
     onHover: lightUp,
+    all: $('tpv-tree-eye'),
   });
 }
 
@@ -1054,6 +1055,7 @@ ui.fit.addEventListener('click', fit);
 ui.textSmaller.addEventListener('click', () => stepText(-1));
 ui.textLarger.addEventListener('click', () => stepText(1));
 ui.save.addEventListener('click', save);
+foldable($('tpv-tree-fold'), ui.layers);
 // Don't leave toolbar buttons focused, or Space would press them.
 for (const el of [ui.bar, $('tpv-viewtools')]) el.addEventListener('click', (e) => e.target.closest('button')?.blur());
 

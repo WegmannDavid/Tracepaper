@@ -376,8 +376,25 @@ class ViewerInFirefox(unittest.TestCase):
             const node = (label) => [...tp.state.root.querySelectorAll('g')]
               .find((g) => g.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label') === label);
             const folded = rows();  // the tree starts folded
+            // Its heading folds the whole tree away, and out again.
+            const head = document.getElementById('tpv-tree-fold'), list = document.getElementById('tpv-layers');
+            const away = [list.getClientRects().length, head.getAttribute('aria-expanded')];
+            head.click();
+            away.push(list.getClientRects().length, head.getAttribute('aria-expanded'));
+            head.click();
+            away.push(list.getClientRects().length);
             for (let t; (t = document.querySelector('#tpv-layers .tpv-twisty[aria-label^="Unfold"]'));) t.click();
             const before = rows();
+            // The eye beside the heading hides everything, and shows it again.
+            const top = document.getElementById('tpv-tree-eye'), states = () => rows().map((r) => r[1]);
+            const whole = [top.dataset.state];
+            top.click();  // partly shown: all of it
+            whole.push(top.dataset.state, new Set(states()).size);
+            top.click();
+            whole.push(top.dataset.state, [...new Set(states())].join());
+            eye('Bolt');  // then just the one node
+            whole.push(top.dataset.state, shows('bolt'), shows('box'));
+            top.click(); eye('Details');  // as it was
             // The node the pointer is on lights up in the drawing, and only while it is.
             row('Bolt').dispatchEvent(new PointerEvent('pointerenter'));
             const lit = [node('Bolt').classList.contains('tpv-lit'), getComputedStyle(document.getElementById('bolt')).stroke];
@@ -397,10 +414,12 @@ class ViewerInFirefox(unittest.TestCase):
             click('Outline', { altKey: true });  // hides it
             const outline = rows();
             document.querySelector('.tpv-twisty:not([disabled])').click();  // fold Dimensions again
-            done({ folded, before, all, none, overall, bolt, again, outline, lit, refolded: rows() });
+            done({ folded, before, all, none, overall, bolt, again, outline, lit, away, whole, refolded: rows() });
         """)
         self.assertEqual([r[0] for r in got["folded"]], ["Sketch", "Dimensions", "Outline"])
         self.assertEqual(got["lit"], [True, "rgb(234, 88, 12)", False, False])
+        self.assertEqual(got["away"], [1, "true", 0, "false", 1])
+        self.assertEqual(got["whole"], ["partial", "visible", 1, "hidden", "hidden", "partial", True, False])
         self.assertEqual(got["before"], [["Sketch", "visible"], ["Dimensions", "partial"], ["Details", "hidden"],
                                          ["Overall", "visible"], ["Outline", "visible"], ["Bolt", "visible"]])
         self.assertEqual(got["all"][1:4], [["Dimensions", "visible"], ["Details", "visible"], ["Overall", "visible"]])
@@ -684,9 +703,8 @@ class ViewerInFirefox(unittest.TestCase):
         cut = self.m.run("""
             window.tracepaper3d.setTransparent(false);  // a slicer project starts transparent
             const row = document.querySelector('.tpv-slice[data-axis="x"]');
-            row.querySelector('input[type="checkbox"]').click();
             const at = row.querySelector('input[type="number"]');
-            at.value = '128';
+            at.value = '128';  // also turns the plane on
             at.dispatchEvent(new Event('change'));
         """ + pixel.replace("$look", "'iso'").replace("$point", "[60, 60, 20]"))  # the left piece's top
         volume = self.m.run("""
@@ -1170,11 +1188,11 @@ class ViewerInFirefox(unittest.TestCase):
         got = self.m.run("""
             const t = window.tracepaper3d, canvas = document.getElementById('tpv-canvas');
             const row = document.querySelector('.tpv-slice[data-axis="x"]');
-            const range = row.querySelector('input[type="range"]');
+            const number = row.querySelector('input[type="number"]');
             t.frame(t.LOOKS.right);  // looking at the cut, from +x
-            const at = (x) => { range.value = x; range.dispatchEvent(new Event('input')); };  // also turns it on
+            const at = (x) => { number.value = x; number.dispatchEvent(new Event('change')); };  // also turns it on
             const look = () => new Promise((resolve) => {
-              const url = canvas.toDataURL();  // right after the render the slider's input caused
+              const url = canvas.toDataURL();  // right after the render the change caused
               const img = new Image();
               img.onload = () => {
                 const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
@@ -1200,7 +1218,7 @@ class ViewerInFirefox(unittest.TestCase):
               const beyond = await look();  // cut, in front of the red one: the block's cap hides it
               at(25);
               const through = await look();  // through the red one: its cap shows
-              done({ whole, beyond, through, on: row.querySelector('input[type="checkbox"]').checked });
+              done({ whole, beyond, through, on: t.slices.planes[0].on && !row.hidden });
             })();
         """)
         self.assertTrue(got["on"])
@@ -1214,8 +1232,8 @@ class ViewerInFirefox(unittest.TestCase):
         got = self.m.run("""
             const t = window.tracepaper3d, canvas = document.getElementById('tpv-canvas');
             const row = document.querySelector('.tpv-slice[data-axis="x"]');
-            const number = row.querySelector('input[type="number"]'), range = row.querySelector('input[type="range"]');
-            const section = document.querySelector('[data-option="section"] input');
+            const number = row.querySelector('input[type="number"]');
+            const section = document.querySelector('[data-option="section"]');
             const look = () => new Promise((resolve) => {  // what is drawn over the background, and how much is red
               const img = new Image();
               img.onload = () => {
@@ -1245,10 +1263,33 @@ class ViewerInFirefox(unittest.TestCase):
               section.click();
               const back = await look();
               const p = t.slices.planes[0];
-              done({ at: p.at, on: p.on, range: Number(range.value), facing, cut, straight, only, back });
+              // The slice cube: the plane's knob, dragged along its edge, moves the plane; a click switches it off.
+              const knob = () => document.querySelector('#tpv-slicecube [data-axis="x"]');
+              const press = (type, on, dx = 0, dy = 0) => {
+                const r = knob().getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+                on.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x + dx, clientY: y + dy }));
+                return [x, y];
+              };
+              const cube = { at: p.at, on: knob().dataset.on, row: row.hidden, cuts: document.querySelectorAll('.tpv-slice-cut').length };
+              t.frame(t.LOOKS.front);  // x runs to the right
+              const [x0, y0] = press('pointerdown', knob());
+              window.dispatchEvent(new PointerEvent('pointermove', { clientX: x0 + 13, clientY: y0 }));  // a quarter of the edge
+              window.dispatchEvent(new PointerEvent('pointerup', {}));
+              cube.dragged = p.at;
+              cube.shown = Number(number.value);
+              cube.span = [p.lo, p.hi];
+              press('pointerdown', knob());
+              window.dispatchEvent(new PointerEvent('pointerup', {}));
+              Object.assign(cube, { off: p.on, offRow: row.hidden, offKnob: knob().dataset.on });
+              done({ at: p.at, on: cube.on, facing, cut, straight, only, back, cube });
             })();
         """)
-        self.assertEqual((got["at"], got["on"], got["range"]), (25, True, 25))
+        cube = got["cube"]
+        self.assertEqual((cube["at"], cube["on"], cube["row"], cube["cuts"]), (25, "true", False, 1))
+        lo, hi = cube["span"]
+        self.assertAlmostEqual(cube["dragged"], 25 + (hi - lo) / 4, places=3)
+        self.assertAlmostEqual(cube["shown"], cube["dragged"], places=1)
+        self.assertEqual((cube["off"], cube["offRow"], cube["offKnob"]), (False, True, "false"))
         for v, want in zip(got["facing"], (-1, 0, 0)):  # from +x, straight at the plane
             self.assertAlmostEqual(v, want, places=6)
         self.assertGreater(got["straight"]["red"], 100)  # the core's section
@@ -1264,10 +1305,10 @@ class ViewerInFirefox(unittest.TestCase):
         self.open_viewer("bracket.glb")
         got = self.m.run("""
             const t = window.tracepaper3d, canvas = document.getElementById('tpv-canvas');
-            const range = document.querySelector('.tpv-slice[data-axis="x"] input[type="range"]');
+            const number = document.querySelector('.tpv-slice[data-axis="x"] input[type="number"]');
             t.frame(t.LOOKS.right);
-            range.value = (Number(range.min) + Number(range.max)) / 2;
-            range.dispatchEvent(new Event('input'));
+            number.value = (t.slices.planes[0].lo + t.slices.planes[0].hi) / 2;
+            number.dispatchEvent(new Event('change'));
             const ink = () => new Promise((resolve) => {  // how dark the view is, in all
               const img = new Image();
               img.onload = () => {

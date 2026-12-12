@@ -71,11 +71,21 @@
       <button id="tpv-transparent" class="tpv-icon" aria-pressed="false" title="See through every face (T)" aria-label="Transparent"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="8.5" height="8.5"/><rect x="5.5" y="5.5" width="8.5" height="8.5"/></svg></button>
       <button id="tpv-perspective" class="tpv-icon" aria-pressed="false" aria-label="Perspective"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5 9 5v6l-7.5 1.5zM9 5l5.5 1.2v3.6L9 11"/></svg></button>
     </div>
+    <!-- The slice cube (slicecube.js): drag a knob to slice the model along that axis, click it to
+         switch the plane on or off. Above it, the planes that are on; under it, how they cut. -->
+    <div class="tpv-slicebox" role="group" aria-label="Slice">
+      <div id="tpv-slices"></div>
+      <svg id="tpv-slicecube" class="tpv-slicecube" viewBox="-62 -62 124 124" width="124" height="124"></svg>
+      <div class="tpv-group tpv-slicetools">
+        <button class="tpv-icon" data-option="section" aria-pressed="false" title="Section only: show only where the planes cut the model, seen straight on when there is one" aria-label="Section only"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/><path d="M2.5 9.5l7-7M6.5 13.5l7-7"/></svg></button>
+        <button class="tpv-icon" data-option="corner" aria-pressed="false" title="Cut a corner: cut away only what lies beyond every plane that is on, as in a cutaway" aria-label="Cut a corner"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h6v5h5v6h-11z"/></svg></button>
+      </div>
+    </div>
     <div class="tpv-coords" id="tpv-hint"></div>
     <div id="tpv-toast" class="tpv-toast" role="status" hidden></div>
   </div>
   <aside class="tpv-panel">
-    <h2>Tree</h2>
+    <h2 class="tpv-tree-head"><button id="tpv-tree-fold" class="tpv-fold" aria-expanded="true" aria-controls="tpv-layers" aria-label="Fold the tree away" title="Fold the tree away">▾</button><button id="tpv-tree-eye" class="tpv-eye"></button><span>Tree</span></h2>
     <ul id="tpv-layers"></ul>
     <!-- While a slicer project's G-code shows (SPEC.md §2.9): the layer and line it shows up to. -->
     <h2 class="tpv-section" id="tpv-gcode-head" hidden>G-code</h2>
@@ -83,8 +93,6 @@
     <!-- Machine code (SPEC.md §2.14): the line of the file it is carried out up to. -->
     <h2 class="tpv-section" id="tpv-cnc-head" hidden>Machine code</h2>
     <div id="tpv-cnc" class="tpv-frames" hidden></div>
-    <h2 class="tpv-section">Slice</h2>
-    <div id="tpv-slices"></div>
     <h2 class="tpv-section" id="tpv-motion-head" hidden>Sliders</h2>
     <div id="tpv-motion" class="tpv-frames"></div>
     <h2 class="tpv-section" id="tpv-frames-head" hidden>Frames</h2>

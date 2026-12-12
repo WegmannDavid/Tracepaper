@@ -261,13 +261,37 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
 }
 
 #tpv-layers, #tpv-layers ul { list-style: none; margin: 0; padding: 0; }
-#tpv-layers ul { padding-left: 16px; }
+#tpv-layers, #tpv-layers ul { padding-left: 16px; } /* the top nodes too: under the heading, as inside a node */
 
 /* The 3D view's slice planes, one row per axis in its colour, each with where it is in mm. */
 .tpv-panel h2.tpv-section { margin-top: 18px; }
-.tpv-slice { display: grid; grid-template-columns: auto minmax(0, 1fr) 7ch auto; align-items: center; gap: 6px; margin: 2px 0; }
-.tpv-slice label { display: flex; align-items: center; gap: 4px; font-weight: 600; color: var(--axis); }
-.tpv-slice input[type="range"] { width: 100%; min-width: 0; accent-color: var(--axis); }
+/* The tree's heading is its top node: a row like any other, with a twisty that folds the tree away and
+   an eye for everything. */
+.tpv-panel h2.tpv-tree-head {
+  display: flex; align-items: center; gap: 4px; margin: 0; border-radius: 6px;
+  font: inherit; letter-spacing: 0; text-transform: none; color: var(--text);
+}
+.tpv-tree-head:hover { background: var(--well); }
+.tpv-fold { width: 20px; padding: 0; font-size: 11px; color: var(--muted); flex: none; }
+.tpv-tree-head span { flex: 1 1 auto; padding: 4px 6px 4px 2px; }
+/* The slice cube, in the bottom right of a 3D view, over its options; above it, the planes that are on. */
+.tpv-slicebox {
+  position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+  pointer-events: none; user-select: none;
+}
+.tpv-slicebox > div { pointer-events: auto; }
+.tpv-slicetools { background: color-mix(in srgb, var(--well) 85%, transparent); }
+.tpv-slicecube { overflow: visible; }
+.tpv-slice-edge { stroke: #9a9da3; stroke-width: 1; }
+.tpv-slice-track { stroke-width: 2.5; stroke-linecap: round; }
+.tpv-slice-cut { fill-opacity: 0.22; stroke-width: 1.2; stroke-linejoin: round; }
+.tpv-slicecube [data-axis] { pointer-events: auto; cursor: grab; stroke-width: 2; }
+.tpv-slicecube [data-axis]:hover { stroke-width: 3.5; }
+.tpv-slice {
+  display: grid; grid-template-columns: auto 7ch auto; align-items: center; gap: 4px; margin: 1px 0; padding: 2px 4px;
+  border-radius: 8px; background: color-mix(in srgb, var(--well) 85%, transparent);
+}
+.tpv-slice span { font-weight: 600; color: var(--axis); }
 .tpv-slice input[type="number"] {
   width: 100%;
   min-width: 0;
@@ -282,8 +306,6 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
 }
 .tpv-slice input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .tpv-slice .tpv-flip { padding: 2px 6px; }
-.tpv-slice-option { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--muted); }
-.tpv-slice-option + .tpv-slice-option { margin-top: 2px; }
 
 .tpv-layer { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
 .tpv-layer:hover { background: var(--well); }

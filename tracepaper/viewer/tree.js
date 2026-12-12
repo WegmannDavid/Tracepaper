@@ -13,6 +13,18 @@
 // Each view builds its tree from its file, makes the changes in onChange, and calls
 // renderTree again to show the result.
 
+// The tree's heading folds the whole tree away, and out again: it starts unfolded.
+export function foldable(button, list) {
+  button.addEventListener('click', () => {
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(open));
+    button.title = open ? 'Fold the tree away' : 'Unfold the tree';
+    button.setAttribute('aria-label', button.title);
+    button.textContent = open ? '▾' : '▸';
+    list.hidden = !open;
+  });
+}
+
 export const flatten = (nodes) => nodes.flatMap((n) => [n, ...flatten(n.children)]);
 
 const LEFT = '<path d="M8 3.5Q3 3.5 1.5 8Q3 12.5 8 12.5"/>';
@@ -27,6 +39,15 @@ const icon = (paths) => '<svg viewBox="0 0 16 16" width="16" height="16" aria-hi
   + `stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 
 const draws = (node) => node.own !== false || !node.children.length;
+
+// An eye button, showing the state of what it shows and hides.
+function setEye(eye, state, name) {
+  eye.dataset.visible = String(state !== 'hidden');
+  eye.dataset.state = state;
+  eye.title = state === 'visible' ? 'Hide' : state === 'partial' ? 'Show all of it (some of it is hidden)' : 'Show';
+  eye.setAttribute('aria-label', `${state === 'visible' ? 'Hide' : 'Show'} ${name}`);
+  eye.innerHTML = icon(EYES[state]);
+}
 
 // 'visible', 'hidden' or 'partial': whether the node and everything inside it shows.
 export function stateOf(node) {
@@ -66,7 +87,14 @@ export function hiddenAndShown(nodes, hiddenAbove = false) {
 // mark(node): extra class names for a node's row.
 // onHover(node): the pointer is on that node's row, or (null) has left the tree: the view
 // lights the node up, so that it is found.
-export function renderTree(container, roots, { expanded, onChange, topFirst = false, mark = () => '', onHover = null }) {
+// all: the eye beside the tree's heading, for everything at once: hide it all there, then
+// show the one node wanted.
+export function renderTree(container, roots, { expanded, onChange, topFirst = false, mark = () => '', onHover = null, all = null }) {
+  if (all) {
+    const state = stateOf({ own: false, children: roots.length ? roots : [{ children: [] }] });
+    setEye(all, state, 'everything');
+    all.onclick = () => onChange(roots.map((r) => [r, state === 'visible']));
+  }
   if (onHover) container.onpointerleave = () => onHover(null);
   const order = (nodes) => (topFirst ? [...nodes].reverse() : nodes);
   const item = (node) => {
@@ -82,7 +110,7 @@ export function renderTree(container, roots, { expanded, onChange, topFirst = fa
       twisty.setAttribute('aria-label', `${open ? 'Fold' : 'Unfold'} ${node.name}`);
       twisty.addEventListener('click', () => {
         if (open) expanded.delete(node.key); else expanded.add(node.key);
-        renderTree(container, roots, { expanded, onChange, topFirst, mark, onHover });
+        renderTree(container, roots, { expanded, onChange, topFirst, mark, onHover, all });
       });
     } else {
       twisty.disabled = true;
@@ -90,11 +118,7 @@ export function renderTree(container, roots, { expanded, onChange, topFirst = fa
     const eye = document.createElement('button');
     const state = stateOf(node);
     eye.className = 'tpv-eye';
-    eye.dataset.visible = String(state !== 'hidden');
-    eye.dataset.state = state;
-    eye.title = state === 'visible' ? 'Hide' : state === 'partial' ? 'Show all of it (some of it is hidden)' : 'Show';
-    eye.setAttribute('aria-label', `${state === 'visible' ? 'Hide' : 'Show'} ${node.name}`);
-    eye.innerHTML = icon(EYES[state]);
+    setEye(eye, state, node.name);
     eye.addEventListener('click', () => onChange([[node, state === 'visible']]));
     const name = document.createElement('span');
     name.className = 'tpv-node-name';

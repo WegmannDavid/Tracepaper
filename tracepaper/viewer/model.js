@@ -21,7 +21,8 @@ import { Toolpath, colorOf } from './toolpath.js';
 import { CncView, toolName } from './cncview.js';
 import { split, splitSegments, withMade } from './bend.js';
 import { Slices } from './slices.js';
-import { flatten, hiddenAndShown, renderTree } from './tree.js';
+import { SliceCube } from './slicecube.js';
+import { flatten, foldable, hiddenAndShown, renderTree } from './tree.js';
 import { AXIS_COLORS, ViewCube, directionName } from './viewcube.js';
 
 const POLL_MS = 1000;
@@ -38,7 +39,7 @@ const LOOKS = {
 };
 const ui = {
   canvas: $('tpv-canvas'), view: $('tpv-view'), status: $('tpv-status'), empty: $('tpv-empty'),
-  toast: $('tpv-toast'), axes: $('tpv-axes'), upright: $('tpv-upright'), cube: $('tpv-cube'), edges: $('tpv-edges'), slices: $('tpv-slices'),
+  toast: $('tpv-toast'), axes: $('tpv-axes'), upright: $('tpv-upright'), cube: $('tpv-cube'), edges: $('tpv-edges'), slices: $('tpv-slices'), sliceCube: $('tpv-slicecube'),
   penButton: $('tpv-pen-button'), penCursor: $('tpv-pen-cursor'), fit: $('tpv-fit'), tree: $('tpv-layers'),
   bar: $('tpv-bar'), ink: $('tpv-ink'), inkLayer: $('tp-sketch'), swatches: $('tpv-swatches'),
   undo: $('tpv-undo'), clear: $('tpv-clear'), save: $('tpv-save'), hint: $('tpv-hint'),
@@ -140,9 +141,16 @@ function render() {
 
 // The view cube and CAD's axes, in the bottom left, as the camera sees them.
 const cube = new ViewCube(ui.cube, (look) => frame(look));
+// The slice cube, in the bottom right (slicecube.js): its knobs move and switch the slice planes.
+const sliceCube = new SliceCube(ui.sliceCube, slices.planes, {
+  move: (p, at) => moveSlice(p, at),
+  toggle: (p) => { p.on = !p.on; sliceChanged(p, !p.on); },
+});
 function renderAxes() {
   const toView = camera.quaternion.clone().invert();
-  cube.render((v) => toScene(v).applyQuaternion(toView).toArray());
+  const turned = (v) => toScene(v).applyQuaternion(toView).toArray();
+  cube.render(turned);
+  sliceCube.render(turned);
 }
 
 function resize() {
@@ -335,6 +343,7 @@ function renderPanel() {
   renderTree(ui.tree, shownTree(), {
     expanded: state.expanded,
     onHover: lightUp,
+    all: $('tpv-tree-eye'),
     onChange: (changes) => {
       for (const [node, hidden] of changes) {
         for (const n of flatten([node])) {
@@ -353,7 +362,7 @@ function renderPanel() {
   });
 }
 
-// ---- Slice planes along CAD's axes (slices.js), set in the panel
+// ---- Slice planes along CAD's axes (slices.js), set with the slice cube
 
 // A section only, through one plane, is seen straight on, as a 2D section would be.
 const FACING = { x: LOOKS.right, y: LOOKS.front, z: LOOKS.top };
@@ -363,79 +372,73 @@ function faceSection() {
   else render();
 }
 
+// A plane was moved or switched: a plane just switched on is faced in a section only.
+function sliceChanged(p, wasOn) {
+  slices.update();
+  p.ui.row.hidden = !p.on;
+  if (document.activeElement !== p.ui.number) p.ui.number.value = p.at.toFixed(1);
+  if (p.on && !wasOn) faceSection();
+  else render();
+}
+function moveSlice(p, at) {
+  const wasOn = p.on;
+  Object.assign(p, { at, on: true });
+  sliceChanged(p, wasOn);
+}
+
+// Above the slice cube, for each plane that is on: where it is, to type, and which side it
+// cuts away. Under it, the options.
 function buildSliceControls() {
-  const colors = AXIS_COLORS;
   const rows = slices.planes.map((p) => {
-    const row = document.createElement('div');
+    const row = document.createElement('div'), name = p.axis.toUpperCase();
     row.className = 'tpv-slice';
     row.dataset.axis = p.axis;
-    row.style.setProperty('--axis', colors[p.axis]);
-    row.innerHTML = `<label title="Slice along ${p.axis.toUpperCase()}"><input type="checkbox"> ${p.axis.toUpperCase()}</label>`
-      + '<input type="range"><input type="number" step="any">'
+    row.hidden = true;
+    row.style.setProperty('--axis', AXIS_COLORS[p.axis]);
+    row.innerHTML = `<span>${name}</span><input type="number" step="any">`
       + '<button class="tpv-flip" aria-pressed="false" title="Cut away the other side">⇄</button>';
-    const on = row.querySelector('input[type="checkbox"]'), range = row.querySelector('input[type="range"]');
-    const number = row.querySelector('input[type="number"]'), flip = row.querySelector('button');
-    range.setAttribute('aria-label', `Slice along ${p.axis.toUpperCase()}, in mm`);
-    number.setAttribute('aria-label', `Where to slice along ${p.axis.toUpperCase()}, in mm`);
+    const number = row.querySelector('input'), flip = row.querySelector('button');
+    number.setAttribute('aria-label', `Where to slice along ${name}, in mm`);
     number.title = 'Where the plane is, in mm: type a position';
-    // A plane just switched on is faced in a section only.
-    const changed = (wasOn) => {
-      slices.update();
-      if (p.on && !wasOn) faceSection();
-      else render();
-    };
-    const move = (at) => {
-      const wasOn = p.on;
-      Object.assign(p, { at, on: true });
-      on.checked = true;
-      changed(wasOn);
-    };
-    on.addEventListener('change', () => { const wasOn = p.on; p.on = on.checked; changed(wasOn); });
-    range.addEventListener('input', () => { number.value = Number(range.value).toFixed(1); move(Number(range.value)); });
     number.addEventListener('change', () => {
       const at = number.value.trim() === '' ? NaN : Number(number.value);
       if (!Number.isFinite(at)) { number.value = p.at.toFixed(1); return; }
-      range.value = at;
-      move(at);
+      moveSlice(p, at);
     });
-    flip.addEventListener('click', () => { p.flip = !p.flip; flip.setAttribute('aria-pressed', String(p.flip)); changed(p.on); });
-    p.ui = { range, number };
+    flip.addEventListener('click', () => { p.flip = !p.flip; flip.setAttribute('aria-pressed', String(p.flip)); sliceChanged(p, p.on); });
+    p.ui = { row, number };
     return row;
   });
-  const option = (text, title, set) => {
-    const label = document.createElement('label');
-    label.className = 'tpv-slice-option';
-    label.title = title;
-    label.innerHTML = `<input type="checkbox"> ${text}`;
-    label.querySelector('input').addEventListener('change', (e) => set(e.target.checked));
-    return label;
+  const option = (name, set) => {
+    const button = document.querySelector(`[data-option="${name}"]`);
+    button.addEventListener('click', () => {
+      const on = button.getAttribute('aria-pressed') !== 'true';
+      button.setAttribute('aria-pressed', String(on));
+      set(on);
+    });
   };
-  const corner = option('Cut a corner', 'Cut away only what lies beyond every plane that is on, as in a cutaway', (cut) => {
+  option('corner', (cut) => {
     slices.corner = cut;
     slices.update();
     render();
   });
-  const section = option('Section only', 'Show only where the planes cut the model, seen straight on when there is one',
-    (only) => {
-      slices.sectionOnly = only;
-      slices.update();
-      if (only) faceSection();
-      else render();
-    });
-  section.dataset.option = 'section';
-  corner.dataset.option = 'corner';
-  ui.slices.replaceChildren(...rows, section, corner);
+  option('section', (only) => {
+    slices.sectionOnly = only;
+    slices.update();
+    if (only) faceSection();
+    else render();
+  });
+  ui.slices.replaceChildren(...rows);
 }
 
-// The sliders span the model along CAD's axes. A plane starts in the middle, and keeps its
+// The slice cube spans the model along CAD's axes. A plane starts in the middle, and keeps its
 // place when the model is rewritten, if that is still in it.
 function setSliceRanges(box) {
   const span = { x: [box.min.x, box.max.x], y: [-box.max.z, -box.min.z], z: [box.min.y, box.max.y] };
   for (const p of slices.planes) {
     const [lo, hi] = span[p.axis];
-    Object.assign(p.ui.range, { min: lo, max: hi, step: (hi - lo) / 1000 || 1 });
+    Object.assign(p, { lo, hi });
     if (!state.sliced || !(p.at >= lo && p.at <= hi)) p.at = (lo + hi) / 2;
-    p.ui.range.value = p.at;
     p.ui.number.value = p.at.toFixed(1);
   }
   state.sliced = true;
@@ -1417,6 +1420,7 @@ ui.edges.addEventListener('click', () => showEdges(!edges?.shown));
 ui.transparent.addEventListener('click', () => setTransparent(!state.transparent));
 ui.perspective.addEventListener('click', () => setPerspective(!state.perspective));
 buildSliceControls();
+foldable($('tpv-tree-fold'), ui.tree);
 INK_COLORS.forEach((_, i) => {
   const b = swatch(i, false); // the number keys look from the standard directions here
   b.addEventListener('click', () => setColor(i));
