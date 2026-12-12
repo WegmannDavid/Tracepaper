@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import cnc, motion, plate, plots
+from . import cnc, components, motion, plate, plots
 from . import views as scenes
 from .pen import PenHub
 
@@ -504,6 +504,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(path[len("/viewer/"):])
         if path == "/api/views":
             return self._json(self._listing())
+        if path == "/api/graph":  # experimental: what in the build folder is built from what
+            files = {v.name: v.path for v in list_views(self.server.directory) if v.view is None}
+            return self._json(components.graph(self.server.directory, files))
         if path == "/api/pen":
             if self.server.pen_hub is None:
                 return self._error(404, "no pen")

@@ -12,15 +12,19 @@
   <span id="tpv-dir" class="tpv-status"></span>
   <span class="tpv-spacer"></span>
   <span id="tpv-status" class="tpv-status" role="status"></span>
+  <!-- Experimental: the folder's files as a graph of what is built from what, in place of the list. -->
+  <button id="tpv-mode" aria-pressed="false" title="Show the project as a graph: what is built from what">Graph</button>
 </header>
-<main class="tpv-project">
+<main class="tpv-project" id="tpv-project">
   <div class="tpv-project-inner">
     <h2>Views</h2>
     <ul id="tpv-list" class="tpv-list"></ul>
+    <div id="tpv-graph" class="tpv-graph" hidden></div>
+    <p id="tpv-problems" class="tpv-help" hidden></p>
     <p id="tpv-empty" class="tpv-help" hidden></p>
     <p class="tpv-help">Each view opens in a tab of its own; drag one out to put views side by side. The tablet's pen draws in
       the window you used last with the mouse. Views update by themselves when their files change. Click a
-      folder to fold it; this browser remembers which are folded.</p>
+      folder to unfold it; this browser remembers which are unfolded.</p>
   </div>
 </main>
 <script type="module" src="/viewer/project.js"></script>

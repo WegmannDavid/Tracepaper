@@ -1662,8 +1662,16 @@ class ViewerInFirefox(unittest.TestCase):
             base = f"http://127.0.0.1:{self.server.server_address[1]}"
             self.m.call("WebDriver:Navigate", {"url": f"{base}/"})
             self.m.run("try { localStorage.clear(); } catch {} done();")
+            self.m.call("WebDriver:Navigate", {"url": f"{base}/"})
             got = self.m.run(describe + """
                 until(() => folder('brackets') && describe(document.getElementById('tpv-list')), done);
+            """)
+            # Folders start folded, saying how much is in them.
+            self.assertEqual({k: got[0][k] for k in ("folder", "open", "shown", "waiting")},
+                             {"folder": "parts", "open": False, "shown": False, "waiting": True})
+            got = self.m.run(describe + """
+                for (const name of ['parts', 'brackets', 'empty']) folder(name).click();
+                done(describe(document.getElementById('tpv-list')));
             """)
             # Folders first, then the views, in the order of their names with numbers counted.
             self.assertEqual(got[0], {

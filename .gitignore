@@ -11,8 +11,7 @@ dist/
 # The slicer's working folder, when an example lays out a print.
 .slicer/
 
-# The cabinet example's build: written by its make_views.py and make_print.py.
-examples/cabinet/*.step
-examples/cabinet/*.tp.json
+# The cabinet example's build: written by its make_views.py, make_cnc.py and make_print.py.
+examples/cabinet/cabinet/
+examples/cabinet/knob/
 examples/cabinet/print/
-examples/cabinet/*.cnc

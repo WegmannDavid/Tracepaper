@@ -2,16 +2,21 @@
 """Example: a small cabinet as a scene (SPEC.md §2), with two doors, each on a slider, and
 their knob as a part to 3D print.
 
-Writes, next to this file:
-- cabinet.step (the assembly, exact, with nested groups for the viewer's tree: Carcass / top,
-  Shelves / shelf 1, Doors / left door / panel, ...) and cabinet.tp.json: two named sections
+Writes, in folders next to this file:
+- cabinet/cabinet.step (the assembly, exact, with nested groups for the viewer's tree: Carcass / top,
+  Shelves / shelf 1, Doors / left door / panel, ...) and its cabinet.tp.json: two named sections
   with their dimensions, a vertical one through the left door and a plan through the knobs,
   and a slider for each door that swings it open;
-- knob.step and knob.tp.json: one door knob as it is printed, base down, with a section
+- knob/knob.step and its knob.tp.json: one door knob as it is printed, base down, with a section
   through its axis. Its cap overhangs its stem, and upside down its base would: it can't be
   printed without supports.
+- experimental (tracepaper/components.py), for the project page's graph: cabinet/cabinet.vars.json, the
+  values the cabinet is built from; knob/knob.component.json, the knob as a parametric
+  component, with two examples beside it, knob/small.step and knob/large.step.
 Needs CadQuery.
 """
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -54,12 +59,28 @@ def box(x0, y0, z0, x1, y1, z1) -> cq.Workplane:
     return cq.Workplane("XY").box(x1 - x0, y1 - y0, z1 - z0, centered=False).translate((x0, y0, z0))
 
 
-def knob() -> cq.Workplane:
+# The knob's parameters, as the component's file lists them: name, default, range, what it is.
+KNOB_PARAMETERS = (
+    ("cap", KNOB_CAP_D, (24, 50), "diameter of the cap, which the hand holds"),
+    ("cap height", KNOB_CAP_H, (6, 16), "height of the cap"),
+    ("stem", KNOB_STEM_D, (8, 20), "diameter of the stem"),
+    ("stem height", KNOB_STEM_H, (10, 30), "from the base to the cap: room for the fingers"),
+    ("base", KNOB_BASE_D, (16, 40), "diameter of the base, against the door"),
+)
+KNOB_USED = {name: default for name, default, _, _ in KNOB_PARAMETERS}  # as the cabinet uses it
+KNOB_EXAMPLES = {
+    "small": {"cap": 24, "cap height": 8, "stem": 10, "stem height": 12, "base": 20},
+    "large": {"cap": 50, "cap height": 14, "stem": 18, "stem height": 26, "base": 40},
+}
+
+
+def knob(cap=KNOB_CAP_D, cap_height=KNOB_CAP_H, stem=KNOB_STEM_D, stem_height=KNOB_STEM_H,
+         base=KNOB_BASE_D) -> cq.Workplane:
     """A door knob as it is printed: its axis along z, its base on z = 0, the cap on top."""
-    return (cq.Workplane("XY").circle(KNOB_BASE_D / 2).extrude(KNOB_BASE_H)
-            .faces(">Z").workplane().circle(KNOB_STEM_D / 2).extrude(KNOB_STEM_H)
-            .faces(">Z").workplane().circle(KNOB_CAP_D / 2).extrude(KNOB_CAP_H)
-            .faces(">Z").edges().fillet(KNOB_ROUND)
+    return (cq.Workplane("XY").circle(base / 2).extrude(KNOB_BASE_H)
+            .faces(">Z").workplane().circle(stem / 2).extrude(stem_height)
+            .faces(">Z").workplane().circle(cap / 2).extrude(cap_height)
+            .faces(">Z").edges().fillet(min(KNOB_ROUND, cap_height / 2 - 0.5))
             .faces("<Z").workplane().hole(KNOB_HOLE_D, KNOB_HOLE))
 
 
@@ -115,6 +136,13 @@ def assembly() -> cq.Assembly:
     return cabinet
 
 
+def write_json(path: Path, data: dict) -> None:
+    """Under another name first, so that the viewer never reads half a file."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def linear(id, p1, p2, dir, offset, source, **more) -> dict:
     return {"id": id, "dim": "linear", "type": "distance", "p1": list(p1), "p2": list(p2), "dir": dir,
             "offset": offset, "source": source, **more}
@@ -128,6 +156,8 @@ def meta() -> dict:
         "source": SOURCE,
         "pipeline": "CadQuery",
         "regenerate": REGENERATE,
+        "uses": [{"component": "../knob/knob.component.json", "with": KNOB_USED, "count": 2}],
+        "reads": ["cabinet.vars.json"],
         "sliders": [{"name": "left", "unit": "°", "range": [0, OPEN]},
                     {"name": "right", "unit": "°", "range": [0, OPEN]}],
         "moves": [  # seen from above, the left door swings clockwise and the right one counter-clockwise
@@ -166,6 +196,7 @@ def knob_meta() -> dict:
         "source": SOURCE,
         "pipeline": "CadQuery",
         "regenerate": REGENERATE,
+        "uses": [{"component": "knob.component.json", "with": KNOB_USED}],
         "notes": [
             "Printed, two for the cabinet, standing as shown: base on the plate.",
             f"Needs supports: the cap overhangs the stem by {cap - stem:g} mm all round, {under:g} mm above the plate.",
@@ -190,7 +221,29 @@ def knob_meta() -> dict:
 
 
 if __name__ == "__main__":
-    print(save_scene(assembly(), HERE / "cabinet.step", meta()))
+    (HERE / "cabinet").mkdir(exist_ok=True)
+    (HERE / "knob").mkdir(exist_ok=True)
+    print(save_scene(assembly(), HERE / "cabinet" / "cabinet.step", meta()))
     printed = cq.Assembly(name="print")
     printed.add(knob(), name="knob", color=PRINTED)
-    print(save_scene(printed, HERE / "knob.step", knob_meta()))
+    print(save_scene(printed, HERE / "knob" / "knob.step", knob_meta()))
+
+    # Experimental: what the project is built from, for the project page's graph.
+    write_json(HERE / "cabinet" / "cabinet.vars.json", {
+        "title": "Cabinet", "about": "The values the cabinet is built from, in mm.", "source": SOURCE,
+        "variables": [{"name": name, "value": value, "unit": "mm", "about": about} for name, value, about in (
+            ("W", W, "width"), ("D", D, "depth, without the back panel"), ("H", H, "height"),
+            ("T", T, "board thickness"), ("BACK", BACK, "back panel, behind the carcass"),
+            ("GAP", GAP, "around each door, and between the two"),
+            ("KNOB_INSET", KNOB_INSET, "each knob's axis from the middle of the cabinet"))]})
+    write_json(HERE / "knob" / "knob.component.json", {
+        "title": "Door knob", "about": "A base against the door, a stem, and a cap to hold, on one axis. Printed.",
+        "source": SOURCE,
+        "parameters": [{"name": name, "unit": "mm", "default": default, "range": list(span), "about": about}
+                       for name, default, span, about in KNOB_PARAMETERS]})
+    for name, values in KNOB_EXAMPLES.items():
+        example = cq.Assembly(name="example")
+        example.add(knob(**{k.replace(" ", "_"): v for k, v in values.items()}), name="knob", color=PRINTED)
+        print(save_scene(example, HERE / "knob" / f"{name}.step", {
+            "title": f"Door knob, {name}", "source": SOURCE, "pipeline": "CadQuery", "regenerate": REGENERATE,
+            "uses": [{"component": "knob.component.json", "with": values}]}))

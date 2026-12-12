@@ -1,6 +1,6 @@
 """Example: machine code for a CNC router (SPEC.md §2.14), written by hand in Python.
 
-Writes pull.cnc and pull.cnc.tp.json next to this file: a finger pull routed into a block
+Writes cabinet/pull.cnc and its pull.cnc.tp.json, in the cabinet's folder next to this file: a finger pull routed into a block
 of birch, as a test piece for the cabinet's doors. Three tools: an end mill clears the
 recess in two passes and runs round its wall, a ball nose cuts a groove to grip behind it,
 and a V bit chamfers the recess's edge. The viewer cuts the block as the code says.
@@ -71,4 +71,5 @@ def meta() -> dict:
 
 
 if __name__ == "__main__":
-    print(save_cnc(HERE / "pull.cnc", code(), meta()))
+    (HERE / "cabinet").mkdir(exist_ok=True)
+    print(save_cnc(HERE / "cabinet" / "pull.cnc", code(), meta()))

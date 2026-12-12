@@ -1,7 +1,7 @@
 """Example: the cabinet's two door knobs laid out for the 3D printer, as a slicer project.
 
 Writes print/knobs.3mf next to this file (SPEC.md §2.9): OrcaSlicer's command line arranges
-two knobs on the plate of a Bambu Lab P1S, base down as knob.step has them, with supports
+two knobs on the plate of a Bambu Lab P1S, base down as knob/knob.step has them, with supports
 switched on, since the cap overhangs the stem. Beside it, print/knobs.3mf.plate_1.gcode: the
 G-code of a trial slice, which the viewer shows as the lines the printer lays down, supports
 and all. The viewer shows the plate; open the .3mf in OrcaSlicer to slice and print. Needs
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import cadquery as cq
 
-from make_views import knob
+from make_views import KNOB_USED, knob, write_json
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE / ".slicer"  # a dot folder, which the viewer skips
@@ -76,7 +76,14 @@ def main() -> Path:
     out.parent.mkdir(exist_ok=True)
     os.replace(WORK / "knobs.3mf", out)
     os.replace(WORK / "plate_1.gcode", out.with_name(f"{out.name}.plate_1.gcode"))  # after the project: not older than it
+    uses(out)
     return out
+
+
+def uses(project: Path) -> None:
+    """Experimental (tracepaper/components.py): what the plate is made of, for the project page's graph."""
+    write_json(project.with_name(f"{project.name}.tp.json"),
+               {"uses": [{"component": "../knob/knob.component.json", "with": KNOB_USED, "count": 2}]})
 
 
 if __name__ == "__main__":

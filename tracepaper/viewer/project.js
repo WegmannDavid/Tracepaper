@@ -1,19 +1,21 @@
 // The project page: the build folder's tree of views, where each opens in a window of its own.
-// Folders fold with a click, and this browser remembers which are folded.
+// Folders start folded and unfold with a click, in the list and in the graph alike, and this
+// browser remembers which are unfolded.
 import { $, listViews, viewTree, viewUrl } from './page.js';
+import { renderGraph } from './graph.js';
 
 let key = '';
 let dir = null;
-let folded = new Set(); // paths of the folders folded, for this build folder
+let unfolded = new Set(); // paths of the folders unfolded, for this build folder
 
-const storageKey = () => `tracepaper.folded:${dir}`;
+const storageKey = () => `tracepaper.unfolded:${dir}`;
 
 function remember() {
-  try { localStorage.setItem(storageKey(), JSON.stringify([...folded])); } catch { /* not remembered */ }
+  try { localStorage.setItem(storageKey(), JSON.stringify([...unfolded])); } catch { /* not remembered */ }
 }
 
 function recall() {
-  try { folded = new Set(JSON.parse(localStorage.getItem(storageKey())) ?? []); } catch { folded = new Set(); }
+  try { unfolded = new Set(JSON.parse(localStorage.getItem(storageKey())) ?? []); } catch { unfolded = new Set(); }
 }
 
 function ago(mtimeNs) {
@@ -72,42 +74,86 @@ function folderItem(f) {
     row.setAttribute('aria-expanded', String(open));
     twisty.textContent = open ? '▾' : '▸';
   };
-  show(!folded.has(f.path));
+  show(unfolded.has(f.path));
   row.addEventListener('click', () => {
     const open = contents.hidden;
     show(open);
-    if (open) folded.delete(f.path); else folded.add(f.path);
-    remember();
+    fold(f.path, open);
   });
   li.append(row, contents);
+  return li;
+}
+
+// A component or a table of variables (graph.js), in the list: its table, as in the graph.
+function tableItem(v) {
+  const li = document.createElement('li');
+  li.append(v.card());
   return li;
 }
 
 // Folders first, as in a file manager, then the views.
 function list(f) {
   const ul = document.createElement('ul');
-  ul.append(...f.folders.map(folderItem), ...f.views.map(viewItem));
+  ul.append(...f.folders.map(folderItem), ...f.views.map((v) => (v.card ? tableItem(v) : viewItem(v))));
   return ul;
 }
 
-function render(listing) {
+// Unfold a folder, or fold it: in the list and in the graph.
+function fold(path, open) {
+  if (open) unfolded.add(path); else unfolded.delete(path);
+  remember();
+}
+
+let mode = 'list'; // or 'graph'
+try { mode = localStorage.getItem('tracepaper.project-mode') === 'graph' ? 'graph' : 'list'; } catch { /* the list */ }
+
+function render(listing, graph) {
   $('tpv-dir').textContent = listing.dir;
   document.title = `${listing.dir.split('/').pop()} · Tracepaper`;
   if (listing.dir !== dir) {
     dir = listing.dir;
     recall();
   }
-  const next = JSON.stringify([listing.views, listing.folders]);
+  const next = JSON.stringify([listing.views, listing.folders, graph, mode, [...unfolded]]);
   if (next === key) return;
   key = next;
-  $('tpv-list').replaceChildren(...list(viewTree(listing.views, listing.folders ?? [])).children);
+  const shown = renderGraph(mode === 'graph' ? $('tpv-graph') : null, listing, graph, {
+    ago, open: openView, isOpen: (path) => unfolded.has(path),
+    fold: (path, open) => { fold(path, open); render(...last); },
+  });
+  $('tpv-graph').hidden = mode !== 'graph';
+  $('tpv-list').hidden = mode === 'graph';
+  $('tpv-mode').setAttribute('aria-pressed', String(mode === 'graph'));
+  $('tpv-project').classList.toggle('tpv-wide', mode === 'graph');
+  // In the list, the components and tables of variables stand among their folder's views.
+  const tables = shown.tables.map((t) => ({ name: t.id, card: t.card }));
+  $('tpv-list').replaceChildren(...list(viewTree([...listing.views, ...tables], listing.folders ?? [])).children);
   $('tpv-empty').hidden = listing.views.length > 0;
   $('tpv-empty').textContent = 'No views yet: scenes (.step), slicer projects (.3mf), and sheets (.svg) and models (.glb) in this folder and its subfolders show up here.';
+  $('tpv-problems').hidden = !graph.problems.length;
+  $('tpv-problems').textContent = graph.problems.join(' · ');
 }
 
+// One tab per view: clicking again brings the open one forward.
+function openView(e, a, name) {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; // the browser's own way
+  e.preventDefault();
+  window.open(a.href, `tracepaper:${name}`);
+}
+
+$('tpv-mode').addEventListener('click', () => {
+  mode = mode === 'graph' ? 'list' : 'graph';
+  try { localStorage.setItem('tracepaper.project-mode', mode); } catch { /* not remembered */ }
+  if (last) render(...last);
+});
+
+let last = null;
 async function refresh() {
   try {
-    render(await listViews());
+    const [listing, graph] = await Promise.all([listViews(),
+      fetch('/api/graph').then((r) => (r.ok ? r.json() : { nodes: [], edges: [], problems: [] }))]);
+    last = [listing, graph];
+    render(listing, graph);
     $('tpv-status').textContent = '';
   } catch {
     $('tpv-status').textContent = 'Viewer server stopped';
