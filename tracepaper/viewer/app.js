@@ -571,7 +571,17 @@ function renderLayers() {
       renderLayers();
     },
     mark: (node) => (node.el === state.ink ? 'tpv-ink' : ''),
+    onHover: lightUp,
   });
+}
+
+// The node the pointer is on in the tree lights up in the drawing, with everything inside it.
+function lightUp(node) {
+  for (const el of ui.host.querySelectorAll('.tpv-lit')) {
+    el.classList.remove('tpv-lit');
+    if (!el.getAttribute('class')) el.removeAttribute('class');
+  }
+  node?.el.classList.add('tpv-lit');
 }
 
 // Show or hide a node with everything inside it. key is its path in the tree (pathOf); a
@@ -902,8 +912,8 @@ const clearInk = () => ink.clear();
 function sheetCopy() {
   const copy = state.root.cloneNode(true);
   copy.querySelector(`#${REF_ID}`)?.remove();
-  for (const n of copy.querySelectorAll('.tpv-hover')) {
-    n.classList.remove('tpv-hover');
+  for (const n of copy.querySelectorAll('.tpv-hover, .tpv-lit')) {
+    n.classList.remove('tpv-hover', 'tpv-lit');
     if (!n.getAttribute('class')) n.removeAttribute('class');
   }
   return copy;

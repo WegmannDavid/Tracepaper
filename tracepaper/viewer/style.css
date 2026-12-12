@@ -140,6 +140,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) var(--tpv-panel, 220
 
 /* Annotation under the pointer in the Move tool. */
 .tpv-hover { stroke: #ea580c; fill: #ea580c; }
+/* The node the pointer is on in the tree. */
+.tpv-lit, .tpv-lit * { stroke: #ea580c !important; stroke-width: 3px !important; }
+.tpv-lit text { stroke: none !important; fill: #ea580c !important; }
 
 /* Where the tablet's pen is hovering. */
 #tpv-pen-cursor {

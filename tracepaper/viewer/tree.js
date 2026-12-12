@@ -64,13 +64,17 @@ export function hiddenAndShown(nodes, hiddenAbove = false) {
 // everything inside it.
 // topFirst: list children last-to-first, for drawings where later is on top.
 // mark(node): extra class names for a node's row.
-export function renderTree(container, roots, { expanded, onChange, topFirst = false, mark = () => '' }) {
+// onHover(node): the pointer is on that node's row, or (null) has left the tree: the view
+// lights the node up, so that it is found.
+export function renderTree(container, roots, { expanded, onChange, topFirst = false, mark = () => '', onHover = null }) {
+  if (onHover) container.onpointerleave = () => onHover(null);
   const order = (nodes) => (topFirst ? [...nodes].reverse() : nodes);
   const item = (node) => {
     const open = expanded.has(node.key);
     const li = document.createElement('li');
     const row = document.createElement('div');
     row.className = 'tpv-layer';
+    if (onHover) row.addEventListener('pointerenter', () => onHover(node));
     const twisty = document.createElement('button');
     twisty.className = 'tpv-twisty';
     if (node.children.length) {
@@ -78,7 +82,7 @@ export function renderTree(container, roots, { expanded, onChange, topFirst = fa
       twisty.setAttribute('aria-label', `${open ? 'Fold' : 'Unfold'} ${node.name}`);
       twisty.addEventListener('click', () => {
         if (open) expanded.delete(node.key); else expanded.add(node.key);
-        renderTree(container, roots, { expanded, onChange, topFirst, mark });
+        renderTree(container, roots, { expanded, onChange, topFirst, mark, onHover });
       });
     } else {
       twisty.disabled = true;

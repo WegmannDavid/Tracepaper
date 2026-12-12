@@ -255,6 +255,7 @@ function prepare(gltf) {
       }
     }
     own.userData.materials = materials;
+    own.userData.meshes = drawn;
     for (const mesh of meshes) {
       mesh.geometry.dispose();
       if (mesh === part) mesh.geometry = new THREE.BufferGeometry(); // the tree holds on to it
@@ -302,6 +303,28 @@ function applyTree() {
   renderPanel();
 }
 
+// The node the pointer is on in the tree lights up, with everything inside it, also when it
+// is hidden or behind other parts: its faces again in one colour, drawn over everything.
+const LIT = new THREE.MeshBasicMaterial({ color: 0xea580c, transparent: true, opacity: 0.5,
+                                          depthTest: false, depthWrite: false });
+const lit = new THREE.Group();
+scene.add(lit);
+
+function lightUp(node) {
+  lit.clear();
+  for (const n of node ? flatten([node]) : []) {
+    for (const mesh of n.obj?.userData.own?.userData.meshes ?? []) {
+      mesh.updateWorldMatrix(true, false);
+      const copy = new THREE.Mesh(mesh.geometry, LIT);
+      copy.matrixAutoUpdate = false;
+      copy.matrix.copy(mesh.matrixWorld);
+      copy.renderOrder = 10;
+      lit.add(copy);
+    }
+  }
+  render();
+}
+
 // The tree: the model's nodes and, for a slicer project with G-code beside it, that; for
 // machine code, what the page makes of it.
 function shownTree() {
@@ -311,6 +334,7 @@ function shownTree() {
 function renderPanel() {
   renderTree(ui.tree, shownTree(), {
     expanded: state.expanded,
+    onHover: lightUp,
     onChange: (changes) => {
       for (const [node, hidden] of changes) {
         for (const n of flatten([node])) {
@@ -914,6 +938,7 @@ async function load(mtime, { quiet = false } = {}) {
   state.radius = box.getBoundingSphere(new THREE.Sphere()).radius;
   const first = !state.model;
   if (state.model) {
+    lit.clear(); // of the model that goes
     scene.remove(state.model);
     dispose(state.model);
   }
@@ -1461,4 +1486,4 @@ tablet.connect();
 // For debugging from the console and for tests/test_browser.py.
 window.tracepaper3d = { THREE, scene, camera, controls, state, ready, frame, roll, LOOKS, toScene, CLIENT, tablet, flatten,
   showEdges, setTransparent, setPerspective, viewCamera, slices, ink, pen, save, undo, setDrawing, viewArea,
-  frames, sliders, renderScreen, setMouse, setTool, partAt, gcode, showLines, cnc, showCode, setUpright, viewAxes };
+  frames, sliders, renderScreen, setMouse, setTool, partAt, gcode, showLines, cnc, showCode, setUpright, viewAxes, lit };

@@ -378,6 +378,11 @@ class ViewerInFirefox(unittest.TestCase):
             const folded = rows();  // the tree starts folded
             for (let t; (t = document.querySelector('#tpv-layers .tpv-twisty[aria-label^="Unfold"]'));) t.click();
             const before = rows();
+            // The node the pointer is on lights up in the drawing, and only while it is.
+            row('Bolt').dispatchEvent(new PointerEvent('pointerenter'));
+            const lit = [node('Bolt').classList.contains('tpv-lit'), getComputedStyle(document.getElementById('bolt')).stroke];
+            document.getElementById('tpv-layers').dispatchEvent(new PointerEvent('pointerleave'));
+            lit.push(node('Bolt').classList.contains('tpv-lit'), node('Bolt').hasAttribute('class'));
             eye('Dimensions');  // partly shown: shows all of it
             const all = rows();
             eye('Dimensions');  // hides all of it
@@ -392,9 +397,10 @@ class ViewerInFirefox(unittest.TestCase):
             click('Outline', { altKey: true });  // hides it
             const outline = rows();
             document.querySelector('.tpv-twisty:not([disabled])').click();  // fold Dimensions again
-            done({ folded, before, all, none, overall, bolt, again, outline, refolded: rows() });
+            done({ folded, before, all, none, overall, bolt, again, outline, lit, refolded: rows() });
         """)
         self.assertEqual([r[0] for r in got["folded"]], ["Sketch", "Dimensions", "Outline"])
+        self.assertEqual(got["lit"], [True, "rgb(234, 88, 12)", False, False])
         self.assertEqual(got["before"], [["Sketch", "visible"], ["Dimensions", "partial"], ["Details", "hidden"],
                                          ["Overall", "visible"], ["Outline", "visible"], ["Bolt", "visible"]])
         self.assertEqual(got["all"][1:4], [["Dimensions", "visible"], ["Details", "visible"], ["Overall", "visible"]])
@@ -718,6 +724,23 @@ class ViewerInFirefox(unittest.TestCase):
                                  "shown": {"body": True, "screw": False}})
         clicked = self.m.run(rows + "click('screw'); click('body'); done({ rows: rows(), shown: shown() });")
         self.assertEqual(clicked, {"rows": [["body", False], ["screw", True]], "shown": {"body": False, "screw": True}})
+
+        # The node the pointer is on in the tree lights up in the view, a hidden one too.
+        lit = self.m.run(rows + """
+            const row = (name) => [...document.querySelectorAll('#tpv-layers .tpv-layer')]
+              .find((r) => r.querySelector('.tpv-node-name').textContent === name);
+            const over = (el, type) => el.dispatchEvent(new PointerEvent(type, { bubbles: false }));
+            const out = {};
+            over(row('body'), 'pointerenter');
+            out.body = t.lit.children.length;
+            out.same = t.lit.children[0].geometry === t.state.tree[0].obj.userData.own.userData.meshes[0].geometry;
+            over(document.getElementById('tpv-layers'), 'pointerleave');
+            out.left = t.lit.children.length;
+            done(out);
+        """)
+        self.assertGreater(lit["body"], 0)
+        self.assertTrue(lit["same"])
+        self.assertEqual(lit["left"], 0)
 
         # The build writes the model again: this window's choices stay.
         model = self.dir / "hidden-screw.glb"

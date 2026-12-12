@@ -40,6 +40,7 @@ python3 -m tracepaper view tests/geometry     # the test scenes, from this direc
 - **The tree panel:** every view shows its named parts in the same panel: a scene's assembly tree, in 3D and in its drawings, an older sheet's named groups. It starts folded, showing only the top level; `▸` unfolds a node. Hiding works as in the OCP viewer, in that window only:
   - A node's eye hides or shows it with everything inside it. Inside a hidden node, a node can be shown again on its own; half an eye means only part of what's inside shows.
   - `Ctrl`+click on a name shows only that node; once more shows everything again. `Alt`+click hides it.
+  - Pointing at a node in the tree lights it up in the view, so it is found: in 3D also when it is hidden or behind other parts.
   - A part drawn in one colour has a dot of it before its name. What starts hidden comes from the file.
 - **After updating Tracepaper,** restart a running `tracepaper view`. Pages come fresh from disk, but the server behind them doesn't.
 
