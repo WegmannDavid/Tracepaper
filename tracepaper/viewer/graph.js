@@ -156,24 +156,32 @@ export function renderGraph(container, listing, graph, tools) {
     cards.set(item.name, card);
     return card;
   };
-  // The layout: folders stand one below the other, as in the list, each a box over its own
-  // columns. In a folder, what a file is built from stands to its left, if it is in the same
-  // folder. An arrow always leaves a box on its left and enters one on its right: straight
-  // across where what it is built from is to its left, and otherwise, as between folders,
-  // round through the gap between the two.
+  // The layout: what a file is built from stands to its left, always, so that every arrow
+  // leaves a box on its left and enters one on its right, straight across. So that this holds
+  // whatever is folded, a folder is a block of columns: where anything in folder A is built
+  // from anything in folder B beside it, all of A stands right of all of B. Worked out folder
+  // by folder: each thing in a folder (a file, one column wide, or a folder inside it, as wide
+  // as it needs, and one column wide while it is folded) starts one past the end of the furthest
+  // thing beside it that it is built from. So folding a folder moves what stands right of it,
+  // never the folder itself.
   const within = (f) => [...f.views.map((item) => item.name), ...f.folders.flatMap(within)];
   const layout = (f) => {
-    const mine = new Map(f.views.map((item) => [item.name, item]));
-    const offset = (item, seen = new Set()) => {
-      if (item.offset != null) return item.offset;
-      if (seen.has(item)) return 0; // a loop, which there shouldn't be: drawn, not followed
-      seen.add(item);
-      item.offset = Math.max(0, ...edges.filter((e) => e.from === item.name && mine.has(e.to) && e.to !== item.name)
-        .map((e) => offset(mine.get(e.to), seen) + 1));
-      return item.offset;
+    const entries = [...f.views.map((item) => ({ item, width: 1, files: [item.name] })),
+      ...f.folders.map((sub) => ({ sub, width: tools.isOpen(sub.path) ? layout(sub) : 1, files: within(sub) }))];
+    const owner = new Map(entries.flatMap((entry) => entry.files.map((id) => [id, entry])));
+    for (const entry of entries) {
+      entry.needs = new Set(edges.filter((e) => owner.get(e.from) === entry && owner.has(e.to) && owner.get(e.to) !== entry)
+        .map((e) => owner.get(e.to)));
+    }
+    const offset = (entry, seen = new Set()) => {
+      if (entry.offset != null) return entry.offset;
+      if (seen.has(entry)) return 0; // two folders that use each other: drawn, with an arrow going round
+      seen.add(entry);
+      entry.offset = Math.max(0, ...[...entry.needs].map((other) => offset(other, seen) + other.width));
+      return entry.offset;
     };
-    f.offset = 0;
-    f.width = Math.max(1, ...f.views.map((item) => offset(item) + 1), ...f.folders.map(layout));
+    for (const entry of entries) (entry.item ?? entry.sub).offset = offset(entry);
+    f.width = Math.max(1, ...entries.map((entry) => entry.offset + entry.width));
     return f.width;
   };
   // A folder is a box over its columns, its name at their left. Folded, it is one column
@@ -233,7 +241,7 @@ export function renderGraph(container, listing, graph, tools) {
       if (from.left > to.right) { // straight across
         const bend = Math.max(30, (x1 - x2) / 2);
         d = `M${x1} ${y1}C${x1 - bend} ${y1} ${x2 + bend} ${y2} ${x2} ${y2}`;
-      } else { // round its own left, through the gap beside what it is built from, and round that one's right
+      } else { // not to its left, as between two folders that use each other: round through the gap beside it
         const gap = (from.top >= to.bottom ? to.bottom + 5 : to.top - 5) - base.top, turn = 26;
         d = `M${x1} ${y1}C${x1 - turn} ${y1} ${x1 - turn} ${gap} ${x1} ${gap}L${x2} ${gap}`
           + `C${x2 + turn} ${gap} ${x2 + turn} ${y2} ${x2} ${y2}`;
