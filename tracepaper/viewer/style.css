@@ -397,20 +397,27 @@ main.tpv-project { display: block; overflow: auto; }
 .tpv-folder-twisty { flex: none; width: 32px; text-align: center; color: var(--muted); }
 .tpv-folder[aria-expanded="true"] .tpv-waiting { display: none; } /* the view itself says so */
 
+/* The graph is a canvas, panned and zoomed (project.js). */
+main.tpv-project { position: relative; }
+main.tpv-project.tpv-wide { overflow: hidden; }
+.tpv-project.tpv-wide .tpv-project-inner { transform-origin: 0 0; }
+.tpv-project.tpv-wide h2, .tpv-project.tpv-wide #tpv-help { display: none; }
 /* Experimental: the project page's graph (graph.js). Columns by what is built from what, a band for each folder. */
 .tpv-project.tpv-wide .tpv-project-inner { max-width: none; width: max-content; min-width: 760px; margin: 0; } /* at the left: centred, it would shift as folders fold */
 .tpv-graph { position: relative; padding: 0 30px; display: grid; grid-template-columns: repeat(var(--columns, 1), 400px); column-gap: 90px; margin-bottom: 16px; }
 .tpv-gfolder { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; grid-auto-flow: row dense; row-gap: 6px; align-items: start;
-               margin-top: 10px; padding: 8px 10px 10px; border: 1.5px dashed #8d9097; border-radius: 10px; }
+               margin-top: 10px; padding: 8px 10px 10px; border: 1.5px dashed #5f636b; border-radius: 10px; }
 .tpv-gfolder.top { margin: 0; padding: 0; border: 0; }
-.tpv-gfolder-name { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; padding: 0; text-align: left; font-weight: 600; color: var(--muted); }
+/* A folder's name is drawn over the arrows, which show on through it: in the text's colour, apart from theirs. */
+.tpv-gfolder-name { grid-column: 1 / -1; justify-self: start; position: relative; z-index: 1; display: flex; align-items: baseline; gap: 8px;
+                     padding: 0; text-align: left; font-weight: 600; color: var(--text); background: none; }
 .tpv-gfolder-name .tpv-view-name { flex: none; }
 .tpv-gfolder-name .tpv-view-info { font-weight: 400; }
-.tpv-gfolder-name:hover:not(:disabled) { background: none; color: var(--text); }
+.tpv-gfolder-name:hover:not(:disabled) { background: none; color: var(--accent); }
 .tpv-gfolder.folded { display: block; position: relative; z-index: 1; padding: 8px 10px; background: var(--bg, #e6e4df); }
 .tpv-gcol { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tpv-gnode { position: relative; z-index: 1; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px; }
-.tpv-gnode:hover, .tpv-gnode.hot { border-color: var(--accent); }
+.tpv-gnode:hover, .tpv-gnode.hot, .tpv-gfolder.folded.hot { border-color: var(--accent); }
 .tpv-ghead { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
 .tpv-gviews { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0 42px; }
 .tpv-gview { padding: 1px 8px; border-radius: 10px; background: var(--well); color: inherit; text-decoration: none; font-size: 12px; }
@@ -424,23 +431,30 @@ button.tpv-ghead:hover:not(:disabled) { background: none; }
 .tpv-grow > .tpv-ghead { flex: 1 1 auto; min-width: 0; }
 button.tpv-gtwisty { width: 20px; padding: 2px 0; }
 .tpv-gbody > .tpv-gabout { margin: 4px 0 0 42px; font-size: 12px; color: var(--muted); }
-.tpv-gtable { margin: 6px 0 0 42px; border-collapse: collapse; font-size: 12px; }
+/* The table keeps to its card's width: long values and descriptions wrap. */
+.tpv-gtable { margin: 6px 0 0 42px; width: calc(100% - 42px); border-collapse: collapse; font-size: 12px; }
 .tpv-gtable th { text-align: left; font-weight: 600; padding: 1px 10px 1px 0; white-space: nowrap; vertical-align: top; }
-.tpv-gtable td { padding: 1px 10px 1px 0; vertical-align: top; }
+.tpv-gtable td { padding: 1px 10px 1px 0; vertical-align: top; overflow-wrap: anywhere; }
+.tpv-gtable td:last-child { padding-right: 0; }
+.tpv-gtable tr[title] { cursor: help; }
 .tpv-gvalue { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tpv-gvalue.text { text-align: left; white-space: normal; }
 .tpv-grange, .tpv-gtable .tpv-gabout { color: var(--muted); }
 .tpv-grange { white-space: nowrap; }
 .tpv-gheads td { color: var(--muted); font-size: 11px; }
 .tpv-kind.component { background: #ede3fb; color: #6d28d9; }
 .tpv-kind.variables { background: #dcf3e4; color: #15803d; }
 .tpv-garrows { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-.tpv-gedge { fill: none; stroke: #9a9da3; stroke-width: 1.5; }
-.tpv-gedge.reads { stroke-dasharray: 5 4; }
+/* The arrows: a light grey, lighter than the folders' outlines and the text. */
+.tpv-gedge { fill: none; stroke: #b3b5ba; stroke-width: 1.5; }
 .tpv-gedge.hot { stroke: var(--accent); stroke-width: 2.2; }
-.tpv-garrows marker path { fill: #6b6f76; }
+.tpv-garrows marker path { fill: #a4a7ad; }
+.tpv-garrows.over { z-index: 2; }
+.tpv-garrows.over marker path { fill: var(--accent); }
 .tpv-list .tpv-gnode { margin-bottom: 6px; padding: 10px 12px; } /* as the views' rows */
 .tpv-list .tpv-ghead { gap: 12px; }
 .tpv-list .tpv-gbody > .tpv-gabout, .tpv-list .tpv-gtable { margin-left: 44px; }
+.tpv-list .tpv-gtable { width: calc(100% - 44px); }
 
 @media (max-width: 720px) {
   main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }

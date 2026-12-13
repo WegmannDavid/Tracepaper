@@ -13,24 +13,26 @@ const el = (tag, className, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
-const fmt = (v) => (typeof v === 'number' ? String(Number(v.toFixed(4))) : String(v));
+// A value as text: a number short, a list or a table of values as JSON.
+const fmt = (v) => (typeof v === 'number' ? String(Number(v.toFixed(4))) : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 // A component's parameters or a table's variables.
 function table(node) {
   const t = el('table', 'tpv-gtable');
   if (node.kind === 'component') { // which number is which
     const heads = el('tr', 'tpv-gheads');
-    heads.append(el('td'), el('td', 'tpv-gvalue', 'default'), el('td', '', 'range'), el('td'));
+    heads.append(el('td'), el('td', 'tpv-gvalue', 'default'), el('td', '', 'range'));
     t.append(heads);
   }
   for (const r of node.rows) {
     const tr = el('tr');
     const value = node.kind === 'component' ? r.default : r.value;
     const range = Array.isArray(r.range) ? `${fmt(r.range[0])} – ${fmt(r.range[1])}` : '';
-    tr.append(el('th', '', r.name), el('td', 'tpv-gvalue', value == null ? '' : `${fmt(value)}${r.unit ? ` ${r.unit}` : ''}`));
+    // A number stays on one line, at the right; anything else is text, which wraps.
+    tr.append(el('th', '', r.name), el('td', typeof value === 'number' ? 'tpv-gvalue' : 'tpv-gvalue text',
+      value == null ? '' : `${fmt(value)}${r.unit ? ` ${r.unit}` : ''}`));
     if (node.kind === 'component') tr.append(el('td', 'tpv-grange', range));
-    tr.append(el('td', 'tpv-gabout', r.about ?? ''));
-    tr.title = [r.about, range && `from ${range}${r.unit ? ` ${r.unit}` : ''}`].filter(Boolean).join(' · ');
+    if (r.about) tr.title = r.about; // what it is: under the pointer, a card being too narrow for a column of these
     t.append(tr);
   }
   return t;
@@ -173,11 +175,16 @@ export function renderGraph(container, listing, graph, tools) {
       entry.needs = new Set(edges.filter((e) => owner.get(e.from) === entry && owner.has(e.to) && owner.get(e.to) !== entry)
         .map((e) => owner.get(e.to)));
     }
-    const offset = (entry, seen = new Set()) => {
+    // Two folders that use each other can't each stand right of the other: the need that closes
+    // such a loop, as they are gone through in order, doesn't count, and its arrow goes round.
+    // Which one that is doesn't depend on what is folded, so nothing's own width moves it.
+    const underWay = new Set();
+    const offset = (entry) => {
       if (entry.offset != null) return entry.offset;
-      if (seen.has(entry)) return 0; // two folders that use each other: drawn, with an arrow going round
-      seen.add(entry);
-      entry.offset = Math.max(0, ...[...entry.needs].map((other) => offset(other, seen) + other.width));
+      underWay.add(entry);
+      entry.offset = Math.max(0, ...[...entry.needs].filter((other) => !underWay.has(other))
+        .map((other) => offset(other) + other.width));
+      underWay.delete(entry);
       return entry.offset;
     };
     for (const entry of entries) (entry.item ?? entry.sub).offset = offset(entry);
@@ -186,6 +193,7 @@ export function renderGraph(container, listing, graph, tools) {
   };
   // A folder is a box over its columns, its name at their left. Folded, it is one column
   // wide, in the same place, and arrows to and from the files in it end at it.
+  const folderNames = []; // each folder's name with the files in it, for the arrows it lights up
   const band = (f, top) => {
     const box = el('div', top ? 'tpv-gfolder top' : 'tpv-gfolder');
     if (!top) {
@@ -196,6 +204,7 @@ export function renderGraph(container, listing, graph, tools) {
       head.append(el('span', 'tpv-gtwisty', open ? '▾' : '▸'), el('span', 'tpv-view-name', f.name));
       head.addEventListener('click', () => tools.fold(f.path, !open));
       box.append(head);
+      folderNames.push({ head, inside });
       box.style.gridColumn = `${f.offset + 1} / span ${open ? f.width : 1}`;
       if (!open) {
         const n = inside.length;
@@ -219,34 +228,43 @@ export function renderGraph(container, listing, graph, tools) {
   const columns = layout(root);
   const arrows = document.createElementNS(SVG, 'svg');
   arrows.setAttribute('class', 'tpv-garrows');
+  // The arrows lie under the cards and the folders' names. Those that stand out are drawn
+  // again over everything.
+  const over = document.createElementNS(SVG, 'svg');
+  over.setAttribute('class', 'tpv-garrows over');
   container.style.setProperty('--columns', columns);
-  container.replaceChildren(band(root, true), arrows);
+  container.replaceChildren(band(root, true), arrows, over);
 
   // The arrows, from each box's left side to the right side of what it is built from.
   const draw = () => {
-    const base = container.getBoundingClientRect();
+    const base = container.getBoundingClientRect(), zoom = base.width / container.offsetWidth || 1; // the canvas's
+    const rect = (box) => {
+      const r = box.getBoundingClientRect();
+      return { left: (r.left - base.left) / zoom, right: (r.right - base.left) / zoom, top: (r.top - base.top) / zoom,
+               bottom: (r.bottom - base.top) / zoom, height: r.height / zoom };
+    };
     arrows.setAttribute('width', container.scrollWidth);
     arrows.setAttribute('height', container.scrollHeight);
     let out = '<defs><marker id="tpv-garrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
       + '<path d="M0 1 9 5 0 9z"/></marker></defs>';
-    const boxes = [...new Set(cards.values())], drawn = new Set(); // one arrow of a kind between two boxes
+    const boxes = [...new Set(cards.values())], drawn = new Set(); // one arrow between two boxes, whether it uses or reads
     edges.forEach((e, i) => {
-      const a = cards.get(e.from), b = cards.get(e.to), key = `${e.kind} ${boxes.indexOf(a)} ${boxes.indexOf(b)}`;
+      const a = cards.get(e.from), b = cards.get(e.to), key = `${boxes.indexOf(a)} ${boxes.indexOf(b)}`;
       if (!a || !b || a === b || drawn.has(key)) return;
       drawn.add(key);
-      const from = a.getBoundingClientRect(), to = b.getBoundingClientRect();
-      const x1 = from.left - base.left, y1 = from.top - base.top + Math.min(20, from.height / 2);
-      const x2 = to.right - base.left + 2, y2 = to.top - base.top + Math.min(20, to.height / 2);
+      const from = rect(a), to = rect(b); // in the graph's own pixels
+      const x1 = from.left, y1 = from.top + Math.min(20, from.height / 2);
+      const x2 = to.right + 2, y2 = to.top + Math.min(20, to.height / 2);
       let d;
       if (from.left > to.right) { // straight across
         const bend = Math.max(30, (x1 - x2) / 2);
         d = `M${x1} ${y1}C${x1 - bend} ${y1} ${x2 + bend} ${y2} ${x2} ${y2}`;
       } else { // not to its left, as between two folders that use each other: round through the gap beside it
-        const gap = (from.top >= to.bottom ? to.bottom + 5 : to.top - 5) - base.top, turn = 26;
+        const gap = from.top >= to.bottom ? to.bottom + 5 : to.top - 5, turn = 26;
         d = `M${x1} ${y1}C${x1 - turn} ${y1} ${x1 - turn} ${gap} ${x1} ${gap}L${x2} ${gap}`
           + `C${x2 + turn} ${gap} ${x2 + turn} ${y2} ${x2} ${y2}`;
       }
-      out += `<path class="tpv-gedge ${e.kind}" data-edge="${i}" marker-end="url(#tpv-garrow)" d="${d}"/>`;
+      out += `<path class="tpv-gedge" data-edge="${i}" marker-end="url(#tpv-garrow)" d="${d}"/>`;
     });
     arrows.innerHTML = out;
   };
@@ -254,20 +272,28 @@ export function renderGraph(container, listing, graph, tools) {
   container.ondraw?.disconnect();
   container.ondraw = new ResizeObserver(draw);
   container.ondraw.observe(container);
-  // The card under the pointer: its arrows, and the cards at their other ends, stand out.
-  const light = (id) => {
-    for (const p of arrows.querySelectorAll('.tpv-gedge')) {
-      const e = edges[Number(p.dataset.edge)];
-      p.classList.toggle('hot', id != null && (e.from === id || e.to === id));
-    }
-    for (const [other, card] of cards) {
-      card.classList.toggle('hot', id != null && other !== id
-        && edges.some((e) => (e.from === id && e.to === other) || (e.to === id && e.from === other)));
-    }
+  // The card under the pointer: its arrows, and the cards at their other ends, stand out. Under
+  // a folder's name, the arrows between the folder and what is outside it.
+  const light = (ids) => {
+    const mine = new Set(ids ?? []), crosses = (e) => mine.has(e.from) !== mine.has(e.to);
+    // An arrow drawn stands for all those between its two boxes.
+    const hot = [...arrows.querySelectorAll('.tpv-gedge')].filter((p) => {
+      const drawn = edges[Number(p.dataset.edge)], a = cards.get(drawn.from), b = cards.get(drawn.to);
+      return edges.some((e) => crosses(e) && cards.get(e.from) === a && cards.get(e.to) === b);
+    });
+    over.innerHTML = '<defs><marker id="tpv-garrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" '
+      + 'orient="auto"><path d="M0 1 9 5 0 9z"/></marker></defs>'
+      + hot.map((p) => `<path class="${p.getAttribute('class')} hot" marker-end="url(#tpv-garrow-hot)" d="${p.getAttribute('d')}"/>`).join('');
+    const ends = new Set(edges.filter(crosses).map((e) => cards.get(mine.has(e.from) ? e.to : e.from)));
+    for (const card of new Set(cards.values())) card.classList.toggle('hot', ends.has(card));
   };
+  for (const { head, inside } of folderNames) {
+    head.addEventListener('pointerenter', () => light(inside));
+    head.addEventListener('pointerleave', () => light(null));
+  }
   for (const [id, card] of cards) {
     if (card.classList.contains('tpv-gfolder')) continue; // a folded folder: no one file
-    card.addEventListener('pointerenter', () => light(id));
+    card.addEventListener('pointerenter', () => light([id]));
     card.addEventListener('pointerleave', () => light(null));
   }
   return { tables };

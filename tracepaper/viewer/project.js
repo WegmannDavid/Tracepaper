@@ -125,6 +125,8 @@ function render(listing, graph) {
   $('tpv-list').hidden = mode === 'graph';
   $('tpv-mode').setAttribute('aria-pressed', String(mode === 'graph'));
   $('tpv-project').classList.toggle('tpv-wide', mode === 'graph');
+  $('tpv-viewtools').hidden = mode !== 'graph';
+  place();
   // In the list, the components and tables of variables stand among their folder's views.
   const tables = shown.tables.map((t) => ({ name: t.id, card: t.card }));
   $('tpv-list').replaceChildren(...list(viewTree([...listing.views, ...tables], listing.folders ?? [])).children);
@@ -133,6 +135,67 @@ function render(listing, graph) {
   $('tpv-problems').hidden = !graph.problems.length;
   $('tpv-problems').textContent = graph.problems.join(' · ');
 }
+
+// ---- The graph is a canvas: the wheel zooms about the pointer, and a drag with the middle
+// button, or with Shift and the right one, pans, as in a view. Where it stands is kept while
+// the page is open.
+const canvas = { x: 0, y: 0, k: 1 };
+const ZOOM = [0.1, 2.5];
+const stage = $('tpv-project'), inner = stage.querySelector('.tpv-project-inner');
+
+function place() {
+  inner.style.transform = mode === 'graph' ? `translate(${canvas.x}px, ${canvas.y}px) scale(${canvas.k})` : '';
+}
+
+function zoomAbout(px, py, k) {
+  k = Math.min(ZOOM[1], Math.max(ZOOM[0], k));
+  canvas.x = px - ((px - canvas.x) * k) / canvas.k;
+  canvas.y = py - ((py - canvas.y) * k) / canvas.k;
+  canvas.k = k;
+  place();
+}
+
+// The whole graph in the window, no larger than life.
+function fit() {
+  const k = Math.min(1, stage.clientWidth / inner.offsetWidth, stage.clientHeight / inner.offsetHeight);
+  Object.assign(canvas, { k: Math.max(ZOOM[0], k), x: 0, y: 0 });
+  place();
+}
+
+stage.addEventListener('wheel', (e) => {
+  if (mode !== 'graph') return;
+  e.preventDefault();
+  const box = stage.getBoundingClientRect(), lines = e.deltaMode === 1 ? 16 : 1;
+  zoomAbout(e.clientX - box.left, e.clientY - box.top, canvas.k * Math.exp(-e.deltaY * lines * (e.ctrlKey ? 0.01 : 0.0015)));
+}, { passive: false });
+
+let pan = null;
+stage.addEventListener('pointerdown', (e) => {
+  if (mode !== 'graph' || !(e.button === 1 || (e.button === 2 && e.shiftKey))) return;
+  e.preventDefault();
+  pan = { id: e.pointerId, x: e.clientX - canvas.x, y: e.clientY - canvas.y };
+  stage.setPointerCapture(e.pointerId);
+  stage.style.cursor = 'grabbing';
+});
+stage.addEventListener('pointermove', (e) => {
+  if (pan?.id !== e.pointerId) return;
+  Object.assign(canvas, { x: e.clientX - pan.x, y: e.clientY - pan.y });
+  place();
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  stage.addEventListener(type, (e) => {
+    if (pan?.id !== e.pointerId) return;
+    pan = null;
+    stage.style.cursor = '';
+  });
+}
+stage.addEventListener('contextmenu', (e) => { if (mode === 'graph' && e.shiftKey) e.preventDefault(); });
+stage.addEventListener('auxclick', (e) => { if (mode === 'graph' && e.button === 1) e.preventDefault(); }); // no new tab from a pan
+$('tpv-fit').addEventListener('click', fit);
+window.addEventListener('keydown', (e) => {
+  if (mode === 'graph' && e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) fit();
+});
+window.tracepaperProject = { canvas, fit, zoomAbout };
 
 // One tab per view: clicking again brings the open one forward.
 function openView(e, a, name) {
