@@ -504,7 +504,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(path[len("/viewer/"):])
         if path == "/api/views":
             return self._json(self._listing())
-        if path == "/api/graph":  # experimental: what in the build folder is built from what
+        if path == "/api/graph":  # what in the build folder is built from what
             files = {v.name: v.path for v in list_views(self.server.directory) if v.view is None}
             return self._json(components.graph(self.server.directory, files))
         if path == "/api/pen":

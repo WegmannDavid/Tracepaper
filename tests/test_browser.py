@@ -1714,6 +1714,126 @@ class ViewerInFirefox(unittest.TestCase):
             shutil.rmtree(parts)
             self.m.run("try { localStorage.clear(); } catch {} done();")
 
+    def test_project_page_as_a_graph(self):
+        lib, asm = self.dir / "lib", self.dir / "asm"
+        lib.mkdir()
+        asm.mkdir()
+        (lib / "part.component.json").write_text(json.dumps({"title": "Part", "parameters": [
+            {"name": "w", "unit": "mm", "default": 3, "range": [1, 5], "about": "its width"}]}))
+        (lib / "dims.vars.json").write_text(json.dumps({"title": "Dims", "variables": [
+            {"name": "GAP", "value": 2, "unit": "mm"}, {"name": "SIDES", "value": {"left": 1}}]}))
+        shutil.copy(self.dir / "section-A.svg", lib / "example.svg")
+        (lib / "example.svg.tp.json").write_text(json.dumps({"uses": [{"component": "part.component.json", "with": {"w": 1}}]}))
+        shutil.copy(self.dir / "section-A.svg", asm / "assembly.svg")
+        (asm / "assembly.svg.tp.json").write_text(json.dumps({
+            "uses": [{"component": "../lib/part.component.json", "with": {"w": 3}, "count": 2}], "reads": ["../lib/dims.vars.json"]}))
+        tools = """
+            const graph = document.getElementById('tpv-graph'), wait = () => new Promise((r) => setTimeout(r, 150));
+            const box = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right)]; };
+            const name = (name) => [...graph.querySelectorAll('.tpv-gfolder-name')]
+              .find((b) => b.querySelector('.tpv-view-name').textContent === name);
+            const card = (text) => [...graph.querySelectorAll('.tpv-gnode')]
+              .find((c) => c.querySelector('.tpv-view-name').textContent === text);
+            const arrows = () => graph.querySelectorAll('.tpv-garrows:not(.over) .tpv-gedge').length;
+            const lit = () => graph.querySelectorAll('.tpv-garrows.over .tpv-gedge').length;
+        """
+        try:
+            self.m.call("WebDriver:ExecuteScript", {"script": "for (const t of [window.tracepaper, window.tracepaper3d]) "
+                                                              "if (t) t.state.dirty = false;", "args": []})
+            base = f"http://127.0.0.1:{self.server.server_address[1]}"
+            self.m.call("WebDriver:Navigate", {"url": f"{base}/"})
+            self.m.run("try { localStorage.clear(); } catch {} done();")
+            self.m.call("WebDriver:Navigate", {"url": f"{base}/"})
+            # The list has the tables among their folders' views; the graph takes its place.
+            got = self.m.run(tools + """
+                until(() => document.querySelector('#tpv-list .tpv-gnode.component'), async () => {
+                  const listed = [...document.querySelectorAll('#tpv-list .tpv-gnode .tpv-view-name')].map((e) => e.textContent);
+                  document.getElementById('tpv-mode').click();
+                  await wait();
+                  const folded = { lib: box(name('lib').parentElement), asm: box(name('asm').parentElement), arrows: arrows(),
+                                   cards: graph.querySelectorAll('.tpv-gfolder.folded .tpv-gnode').length,
+                                   fit: !document.getElementById('tpv-viewtools').hidden };
+                  name('lib').dispatchEvent(new PointerEvent('pointerenter'));
+                  folded.lit = lit();
+                  folded.hot = name('asm').parentElement.classList.contains('hot');
+                  name('lib').dispatchEvent(new PointerEvent('pointerleave'));
+                  folded.unlit = lit();
+                  done({ listed, folded });
+                });
+            """)
+            self.assertEqual(sorted(got["listed"]), ["Dims", "Part"])
+            folded = got["folded"]
+            # Folded: one box each, the one that is built from the other right of it, one arrow between them.
+            self.assertGreaterEqual(folded["asm"][0], folded["lib"][2])
+            self.assertEqual((folded["arrows"], folded["cards"], folded["fit"]), (1, 0, True))
+            self.assertEqual((folded["lit"], folded["hot"], folded["unlit"]), (1, True, 0))
+            got = self.m.run(tools + """
+                (async () => {
+                  const before = box(name('lib'));
+                  name('lib').click(); await wait();
+                  const after = box(name('lib'));
+                  name('asm').click(); await wait();
+                  const part = card('Part'), dims = card('Dims');
+                  const out = { before, after, kinds: [part, dims].map((c) => c.querySelector('.tpv-kind').textContent),
+                                info: [part, dims].map((c) => c.querySelector('.tpv-view-info').textContent),
+                                part: box(part), dims: box(dims), example: box(card('example.svg')), assembly: box(card('assembly.svg')),
+                                lib: box(name('lib').parentElement), arrows: arrows(), tableHidden: part.querySelector('.tpv-gbody').hidden };
+                  // A table unfolds from its head: names, values, and what each is under the pointer.
+                  part.querySelector('.tpv-ghead').click();
+                  dims.querySelector('.tpv-ghead').click();
+                  await wait();
+                  out.rows = [...graph.querySelectorAll('.tpv-gtable tr')].map((tr) => [...tr.children].map((c) => c.textContent).concat(tr.title));
+                  out.within = [part, dims].map((c) => c.querySelector('.tpv-gtable').getBoundingClientRect().right <= c.getBoundingClientRect().right);
+                  // A view's card unfolds to what it is built from.
+                  const assembly = card('assembly.svg');
+                  out.usesHidden = assembly.querySelector('.tpv-gbody').hidden;
+                  assembly.querySelector('button.tpv-gtwisty').click();
+                  out.uses = [...assembly.querySelectorAll('.tpv-guses')].map((e) => e.textContent);
+                  // The pointer on a card: its arrows drawn again over everything, the cards at their ends marked.
+                  part.dispatchEvent(new PointerEvent('pointerenter'));
+                  out.lit = lit();
+                  out.hot = [card('example.svg'), assembly, dims].map((c) => c.classList.contains('hot'));
+                  part.dispatchEvent(new PointerEvent('pointerleave'));
+                  // The graph is a canvas: the wheel zooms about the pointer, Fit brings it back.
+                  const t = window.tracepaperProject, stage = document.getElementById('tpv-project');
+                  stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
+                  out.zoomed = t.canvas.k;
+                  await wait();
+                  out.arrowsZoomed = arrows();
+                  document.getElementById('tpv-fit').click();
+                  out.fitted = [t.canvas.k, t.canvas.x, t.canvas.y];
+                  out.problems = document.getElementById('tpv-problems').textContent;
+                  done(out);
+                })();
+            """)
+            self.assertEqual(got["before"][:2], got["after"][:2])  # a folder's name stays where it is as it unfolds
+            self.assertEqual((got["kinds"], got["info"], got["tableHidden"]), (["ƒ(x)", "Vars"], ["1 parameter", "2 variables"], True))
+            # What a file is built from stands to its left, in its folder and across folders.
+            self.assertGreaterEqual(got["example"][0], got["part"][2])
+            self.assertGreaterEqual(got["assembly"][0], got["lib"][2])
+            self.assertEqual(got["arrows"], 3)  # example → Part, assembly → Part, assembly → Dims
+            self.assertEqual(got["rows"], [["GAP", "2 mm", ""], ["SIDES", '{"left":1}', ""],  # Dims, above Part by its file's name
+                                           ["", "default", "range", ""], ["w", "3 mm", "1 – 5", "its width"]])
+            self.assertEqual(got["within"], [True, True])
+            self.assertTrue(got["usesHidden"])
+            self.assertEqual(got["uses"], ["2 × Part: w 3"])
+            self.assertEqual((got["lit"], got["hot"]), (2, [True, True, False]))
+            self.assertGreater(got["zoomed"], 1)
+            self.assertEqual(got["arrowsZoomed"], 3)
+            self.assertLessEqual(got["fitted"][0], 1)
+            self.assertEqual(got["fitted"][1:], [0, 0])
+            self.assertEqual(got["problems"].strip(), "")
+            # Something built from itself is said under the graph.
+            (lib / "part.component.json").write_text(json.dumps({"title": "Part", "parameters": [],
+                                                                 "uses": [{"component": "part.component.json"}]}))
+            problems = self.m.run("until(() => document.getElementById('tpv-problems').textContent.includes('built from itself') "
+                                  "&& document.getElementById('tpv-problems').textContent, done);")
+            self.assertIn("lib/part.component.json → lib/part.component.json", problems)
+        finally:
+            shutil.rmtree(lib)
+            shutil.rmtree(asm)
+            self.m.run("try { localStorage.clear(); } catch {} done();")
+
     @unittest.skipUnless(HAVE_OCP, "needs OCP")
     def test_scenes(self):
         scenes = self.dir / "scenes"

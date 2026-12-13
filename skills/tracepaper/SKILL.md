@@ -50,7 +50,7 @@ The repository (the folder `SPEC.md` links into) also has test scenes: `tests/ge
 
 The views go into the project's build folder itself, such as `build/`, next to the build's other output (STL files, caches), and the viewer shows that folder: `tracepaper view build`. If the project has no build folder yet, make one. The user sees it as a tree, so its layout is part of what you show them.
 
-- Only `.step`, `.plot.json`, `.3mf`, `.cnc`, `.svg` and `.glb` files show up, and the subfolders, empty ones too; everything else in the build folder is left out, as is any folder whose name starts with a dot. So every file there with one of those endings must be a view: STEP files the build writes for other uses (for printing, for other CAD programs) go into a dot folder, such as `build/.step/`, or somewhere else.
+- Only `.step`, `.plot.json`, `.3mf`, `.cnc`, `.svg` and `.glb` files show up, the tables of `.component.json` and `.vars.json` files (see Saying what is built from what), and the subfolders, empty ones too; everything else in the build folder is left out, as is any folder whose name starts with a dot. So every file there with one of those endings must be a view: STEP files the build writes for other uses (for printing, for other CAD programs) go into a dot folder, such as `build/.step/`, or somewhere else.
 - Write each file somewhere the viewer skips first, then rename it into place (`os.replace`), so the viewer never reads half a file: under a name ending in `.tmp`, or in a dot folder. `save_scene` and `save_plot` do this themselves.
 - Group the views in subfolders by what they're for, for example the whole assembly and its parts in `window/`, print plates in `print/`, and test pieces in `tests/`. A handful of views can stay at the top. When a flat folder has grown past about ten views, propose subfolders to the user.
 - Never empty the build folder on a rebuild (`rm -rf build`, `shutil.rmtree`, a `clean` target): the user's sketch files wait next to their views until you've handled them. Write each view over its old file, and delete only views the build no longer makes.
@@ -127,6 +127,20 @@ When the user wants a part milled or routed, the build writes the G-code and the
 - **You can't see that view**: `tracepaper render` doesn't draw machine code. Check your code by your own means (bounds of the moves, depths, every rapid above the stock), tell the user to step through it in the viewer, and ask what warnings it shows.
 - It cuts from above only, on a grid, and knows nothing of clamps, tool lengths, the machine's travel or its dialect. Say so when you tell the user it's ready: a first run belongs above the stock or in scrap, with a hand on the stop.
 - A sketch over it gives `code="up to line N of M"` in `tp:view` when the user had stopped at a line: the strokes are over the block as cut up to there.
+
+## Saying what is built from what
+
+The project page can show the build folder as a graph: a card for each file, a box for each folder, and an arrow from each file to what it is built from. The user finds their way round a larger project with it, and sees the values the model rests on without reading code. The graph shows only what the build says, so have the build say it (spec §2.15):
+
+- **Tables of variables** (`<name>.vars.json`): the named values the model is built from, such as profile widths, clearances and board thicknesses, with `unit` and a few words `about` each. Write them from the same constants the geometry uses, in the build, next to the views they belong with. One table per subject (the wall, the window's profiles), not one for everything.
+- **Parametric components** (`<name>.component.json`): something the project makes from parameters, such as a window at any width and height, with each parameter's `default` and the `range` it is meant for.
+  - Next to it, write a few **examples**: ordinary scenes that use the component once, at the default values and at the ends of the ranges. They are how the user sees what the component makes, and building them is what shows whether the ranges hold.
+  - With many views in the folder, put the examples in a subfolder.
+- **`uses` and `reads`**, in each view's `.tp.json`: `"uses": [{"component": "../knob/knob.component.json", "with": {"cap": 38}, "count": 2}]` for the components it is built from, with the values there, and `"reads": ["cabinet.vars.json"]` for the tables its build takes values from. Paths are from the file's own folder. A slicer project, a plot or an older view says it in `<file name>.tp.json` beside it (`knobs.3mf.tp.json`). Components and tables can have `uses` and `reads` too.
+- Nothing may be built from itself, also not round several files. The page says so under the graph, along with paths that lead nowhere: check `http://127.0.0.1:<port>/api/graph` has no `problems` after a build.
+- The viewer is read-only: the user can't change a value there. They tell you, and you change the model and rebuild, which rewrites the tables.
+
+Offer this for a project with parametric parts or more than a handful of shared values; a small project doesn't need it.
 
 ## Tracepaper versions
 

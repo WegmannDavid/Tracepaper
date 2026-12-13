@@ -402,7 +402,7 @@ main.tpv-project { position: relative; }
 main.tpv-project.tpv-wide { overflow: hidden; }
 .tpv-project.tpv-wide .tpv-project-inner { transform-origin: 0 0; }
 .tpv-project.tpv-wide h2, .tpv-project.tpv-wide #tpv-help { display: none; }
-/* Experimental: the project page's graph (graph.js). Columns by what is built from what, a band for each folder. */
+/* The project page's graph (graph.js). Columns by what is built from what, a band for each folder. */
 .tpv-project.tpv-wide .tpv-project-inner { max-width: none; width: max-content; min-width: 760px; margin: 0; } /* at the left: centred, it would shift as folders fold */
 .tpv-graph { position: relative; padding: 0 30px; display: grid; grid-template-columns: repeat(var(--columns, 1), 400px); column-gap: 90px; margin-bottom: 16px; }
 .tpv-gfolder { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; grid-auto-flow: row dense; row-gap: 6px; align-items: start;

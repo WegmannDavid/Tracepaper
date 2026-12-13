@@ -1,4 +1,4 @@
-"""Experimental: the project as a graph of what depends on what.
+"""The project as a graph of what is built from what (SPEC.md §2.15).
 
 Besides its views, a build folder can hold two kinds of file that say how the project hangs
 together. Neither is geometry; the viewer shows them as tables, and the project page's graph

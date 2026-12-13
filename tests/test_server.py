@@ -65,6 +65,21 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([bool(v["sketch"]) for v in listing["views"]], [False, True, False])
         self.assertTrue(self.server.url.endswith("/view/b.svg"))
 
+    def test_graph(self):
+        (self.dir / "models" / "part.component.json").write_text(json.dumps({"title": "Part", "parameters": [{"name": "w", "default": 3}]}))
+        (self.dir / "a.svg.tp.json").write_text(json.dumps({"uses": [{"component": "models/part.component.json", "with": {"w": 4}}],
+                                                            "reads": ["gone.vars.json"]}))
+        status, data = self.request("GET", "/api/graph")
+        graph = json.loads(data)
+        self.assertEqual(status, 200)
+        self.assertEqual([(n["name"], n["kind"], n["rows"]) for n in graph["nodes"]],
+                         [("models/part.component.json", "component", [{"name": "w", "default": 3}])])
+        self.assertEqual(graph["edges"], [{"from": "a.svg", "to": "models/part.component.json", "kind": "uses", "with": {"w": 4}, "count": 1}])
+        self.assertEqual(graph["problems"], ["a.svg: reads gone.vars.json, which isn't in the build folder"])
+        # The tables aren't views, and the file beside a view isn't one either.
+        _, data = self.request("GET", "/api/views")
+        self.assertEqual([v["name"] for v in json.loads(data)["views"]], ["a.svg", "b.svg", "models/part.glb"])
+
     def test_lists_views_in_folders_at_any_depth(self):
         deep = self.dir / "models" / "a" / "b" / "c" / "d"
         deep.mkdir(parents=True)

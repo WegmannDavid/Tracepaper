@@ -1,7 +1,7 @@
-// Experimental: the project page's graph. The build folder's files as cards, laid out by
+// The project page's graph (SPEC.md §2.15). The build folder's files as cards, laid out by
 // what is built from what: what a file is built from stands to its left, an arrow running
-// to it. Folders are bands across the graph, one below the other, as in the list, so the
-// graph still reads as the folder. Besides the views there are two kinds of file
+// to it. A folder is a box round its files, a block of columns, so the graph still reads as
+// the folder. Besides the views there are two kinds of file
 // (tracepaper/components.py): parametric components and tables of variables, shown as tables.
 
 import { viewTree, viewUrl } from './page.js';

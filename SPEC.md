@@ -17,6 +17,8 @@ MUST, SHOULD and MAY are used as in RFC 2119.
 | `<view>.sketch.svg` | the viewer, when the person presses Save | the view as it was on screen, plus their ink (§3) |
 | `<name>.3mf` | the AI's build, with the slicer's command line | a slicer project, shown in 3D (§2.9) |
 | `<name>.cnc`, `<name>.cnc.tp.json` | the AI's build, with a CAM tool | machine code for a CNC machine, and the stock and tools it is for; shown in 3D as the stock cut (§2.14) |
+| `<name>.component.json`, `<name>.vars.json` | the AI's build | a parametric component, and a table of the variables the model is built from, shown as tables (§2.15); not views |
+| `<file name>.tp.json` beside a view without one | the AI's build | what that view is built from (§2.15) |
 | `<name>.3mf.plate_<N>.gcode` | the AI's build, from a trial slice | a plate's G-code, shown in its project's 3D view (§2.9); not a view of its own |
 
 - **The build folder.** The views live in the folder the build writes its output to, such as `build/`, among that output (STL files, caches), in subfolders that group them by what they're for. The viewer shows the folder as a tree of its views and subfolders, empty ones too (§5); other files are left out, as are folders whose names start with a dot. Every `.step`, `.plot.json`, `.3mf`, `.svg` and `.glb` file there is taken for a view, so the build's other files MUST NOT end in those; STEP files for other uses go in a dot folder or elsewhere.
@@ -431,6 +433,58 @@ The viewer knows nothing of the machine: its travel, its controller's dialect, c
 
 `tracepaper.cnc.save_cnc(path, code, meta)` checks `meta` and writes both files, each under another name first.
 
+### 2.15 Components and variables
+
+Besides its views, a build folder can hold two kinds of file that say how the project hangs together. Neither is geometry. The viewer shows them as tables among the views, and draws the build folder as a graph of what is built from what (§5).
+
+**A parametric component**, `<name>.component.json`: something the project builds from parameters, such as a window made at any width and height.
+
+```json
+{
+  "title": "Door knob",
+  "about": "A base against the door, a stem, and a cap to hold, on one axis. Printed.",
+  "source": "make_views.py: knob()",
+  "parameters": [
+    {"name": "cap", "unit": "mm", "default": 38, "range": [24, 50], "about": "diameter of the cap, which the hand holds"}
+  ]
+}
+```
+
+**A table of variables**, `<name>.vars.json`: named values the model is built from, which would otherwise be hidden in its code.
+
+```json
+{
+  "title": "Cabinet",
+  "about": "The values the cabinet is built from, in mm.",
+  "source": "make_views.py",
+  "variables": [
+    {"name": "W", "value": 600, "unit": "mm", "about": "width"}
+  ]
+}
+```
+
+- `title` is the name shown, `about` a sentence on what it is, `source` where in the project it is made. All are optional.
+- Each parameter or variable has a `name`; the rest is optional. `default` and `value` are a number, or text, `true` or `false`, or any other JSON value, which is shown as JSON. `range` is the lowest and highest value a parameter is meant for; nothing checks it. `about` is shown under the pointer.
+- The files record what the build did. They are written by the build, from the same values the geometry is made with, never by hand beside it.
+
+**What is built from what.** A view says it in its `.tp.json`, with two optional members:
+
+```json
+{
+  "uses": [{"component": "../knob/knob.component.json", "with": {"cap": 38, "stem": 14}, "count": 2}],
+  "reads": ["cabinet.vars.json"]
+}
+```
+
+- `uses` lists the components the view is built from: `component`, the component's file; `with`, the values of its parameters there (optional); `count`, how many (optional, 1). A view that uses a component twice with different values lists it twice.
+- `reads` lists the tables of variables its build takes values from.
+- Paths are from the file's own folder, with `/`, and may go up with `..`, but not out of the build folder.
+- A scene says it in its `.tp.json` (§2.3), machine code in its `.cnc.tp.json` (§2.14). A view without such a file (a slicer project, a plot, an older view) says it in `<file name>.tp.json` beside it, such as `knobs.3mf.tp.json`, which holds nothing else.
+- A component or a table of variables can have `uses` and `reads` itself, at its top level: a window component built from a hinge component, a table whose values are worked out from another's.
+- Nothing is built from itself: following `uses` and `reads` from a file MUST NOT lead back to it.
+
+**Examples.** A component isn't a view. What it makes is seen in ordinary views beside it that use it once, each with values of its own: its examples. The build writes them, at values worth seeing, such as the default and the ends of the ranges.
+
 ## 3. Sketch files
 
 When the person presses Save on a view, the viewer writes `<view>.sketch.svg` next to the scene: `bracket.step#section-a.sketch.svg` on a named view, `bracket.step#x=12.5.sketch.svg` on a section opened from the 3D view, `profile.step.sketch.svg` on a 2D scene, and `bracket.step.sketch.svg` over a scene's 3D view (§3.1).
@@ -488,6 +542,7 @@ If the result isn't right, the person sketches again or says so, and the loop re
 `tracepaper view <build folder, or one view>` serves the viewer on 127.0.0.1 and opens it in a browser. It needs OpenCascade's Python binding, OCP (which CadQuery and build123d install), for scenes. The viewer:
 
 - shows the build folder (§1) on a project page, as a tree of its views: its subfolders, empty ones too, which the person can fold, and the scenes, their named views, the plots, and the other views in them. A folded folder says when a sketch inside it is waiting. Each view opens in a tab of its own, which the person can drag out into a window to watch several side by side, and reloads when its files change on disk;
+- shows, on the project page, the components and tables of variables (§2.15) among the views of their folders, each a table that unfolds, and in place of the list, as the person chooses, the build folder as a **graph**: a card for each file and a box for each folder, what a file is built from standing to its left with an arrow to it. Folders, tables and cards start folded; the graph pans and zooms. What is wrong in `uses` and `reads` (a file that isn't there, something built from itself) is said under it;
 - shows scenes in 3D, orthographic or in perspective: rotate, pan, zoom, standard directions, slices along the axes, or just the sections there, and a transparent view;
 - shows each view's tree in a panel beside it, where the person can hide and show nodes in that window, as in the OCP viewer: the node the pointer is on in the tree lights up in the view; a node's eye shows or hides it with everything inside it, also a node inside a hidden one; `Ctrl`+click on a name shows only that node, `Alt`+click hides it. The person's choices last while the window is open, including when the files are rewritten, and aren't stored;
 - lets the person drag annotations' labels, and provides a pen with a few colours, or one picked from what is shown, and an eraser that takes whole strokes, on drawings and over 3D views, where the view only pans and zooms while there is ink;
@@ -499,6 +554,7 @@ If the result isn't right, the person sketches again or says so, and the loop re
 - shows a slicer project's pieces on their plates and, from its tree, the G-code beside it as the lines the printer lays down, layer by layer (§2.9);
 - can take ink from a drawing tablet, such as a reMarkable 2, which the person connects and disconnects in a view's window; connecting takes the tablet from any other viewer that has it. The tablet covers the current view of the window the person used last with the mouse, fitted at one scale for both axes. A tablet with a screen shows the view, lined up with the pen: a drawing, or a 3D view while the person sketches on it (kept orthographic while the pen draws in it), and otherwise only the frame of where the pen draws;
 - writes the sketch file on Save (§3), and clears the ink once the AI has deleted that file;
+- never changes the project: it changes only how a view is looked at (what is hidden, where a slider stands, what is folded), and writes only sketch files. A value is changed by telling the AI, which changes the model and rebuilds;
 - never solves, checks or interprets anything, and never runs `regenerate`.
 
 ## 6. Versioning, and older views
