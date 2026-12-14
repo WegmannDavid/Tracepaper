@@ -11,7 +11,7 @@ import { CadControls } from './controls.js';
 import { Edges } from './edges.js';
 import { FramePanel } from './frames.js';
 import { layerOf, parseGcode } from './gcode.js';
-import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, coalesced, pickerButtons, swatch } from './ink.js';
+import { DRAW_TOOLS, ERASER_CURSOR, INK_COLORS, Ink, PenInput, Shapes, coalesced, moreColors, pickerButtons, swatch } from './ink.js';
 import { $, CLIENT, fetchOk, listViews, panelDivider, renderViewsMenu, toaster, viewUrl } from './page.js';
 import { ScreenFeed, Tablet } from './pen.js';
 import { renderLayers } from './screen.js';
@@ -113,7 +113,7 @@ const state = {
   // the sketch file's time, while there is one, and whether its ink was wiped from the view
   // (turning it), so that saving would replace ink the AI hasn't seen; gen counts saves,
   // which polls in flight ignore.
-  drawing: false, erasing: false, color: INK_COLORS[0][1], undo: [],
+  drawing: false, drawTool: 'pen', erasing: false, color: INK_COLORS[0][1], undo: [],
   picking: false, prevTool: 'move', colorFrom: null, picked: null, // the colour picker: the node whose colour the ink has
   dirty: false, sketchMtime: null, sketchWiped: false,
   gen: 0, saving: false,
@@ -1084,7 +1084,12 @@ function mayTurn(dragging = false) {
   return true;
 }
 
-controls.mayRotate = () => mayTurn(true);
+// The right button: with a draw action going on (a vertex started from, a text being typed) it
+// only stops that; else it turns the view, which asks first if there is ink.
+controls.mayRotate = () => {
+  if (shapes.start || shapes.entry) { shapes.finish(); return false; }
+  return mayTurn(true);
+};
 
 function wipe() {
   if (state.sketchMtime && !ink.empty) state.sketchWiped = true;
@@ -1106,18 +1111,22 @@ function setDrawing(on) {
 // ('move'), when it does nothing. Choosing the one that is on switches it off.
 function setTool(tool) {
   if (tool === toolNow()) tool = 'move';
+  shapes.finish(); // what the last tool left half drawn stays
   if (tool === 'pick') state.prevTool = toolNow(); // back to it once a colour is picked
-  if (tool === 'pen') setDrawing(true);
-  else setMouse(['erase', 'pick'].includes(tool) ? tool : null);
+  if (DRAW_TOOLS.includes(tool)) {
+    state.drawTool = tool; // which of them draws while state.drawing
+    setDrawing(true);
+  } else setMouse(['erase', 'pick'].includes(tool) ? tool : null);
 }
 function toolNow() {
-  return state.drawing ? 'pen' : state.erasing ? 'erase' : state.picking ? 'pick' : 'move';
+  return state.drawing ? state.drawTool : state.erasing ? 'erase' : state.picking ? 'pick' : 'move';
 }
 function setMouse(mode) {
   state.drawing = mode === 'draw';
   state.erasing = mode === 'erase';
   state.picking = mode === 'pick';
   const tool = toolNow();
+  shapes.show(!exact() ? null : state.drawTool === 'text' ? 'text' : 'graph'); // their nodes, to click and drag
   for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
   updateCursor();
   updateStatus();
@@ -1131,7 +1140,8 @@ function holdSpace(on) {
 }
 
 function updateCursor() {
-  ui.canvas.style.cursor = controls.space ? 'grab' : state.drawing || state.picking ? 'crosshair' : state.erasing ? ERASER_CURSOR : '';
+  ui.canvas.style.cursor = controls.space ? 'grab' : state.drawing && state.drawTool === 'text' ? 'text'
+    : state.drawing || state.picking ? 'crosshair' : state.erasing ? ERASER_CURSOR : '';
 }
 
 // Ink in color; from: the path of the node it was picked from, if it was.
@@ -1177,14 +1187,20 @@ function pickColor(clientX, clientY) {
   toast(`Ink: ${hit.color} from ${hit.from}`);
 }
 
+// The frame a piece of ink was drawn on.
+const tagInk = (el) => { if (frames.label) el.setAttributeNS(TP_NS, 'tp:frame', frames.label); };
+const shapes = new Shapes({ ink, stage: ui.canvas, tag: tagInk });
+const exact = () => state.drawing && state.drawTool !== 'pen'; // one of the mouse's exact tools is on // the Line, Arrow and Text tools
+
 function beginStroke(clientX, clientY) {
   if (state.perspective) setPerspective(false); // the tablet's pen, which draws whatever the mouse does
   const s = ink.begin(clientX, clientY, state.color, state.colorFrom);
-  if (frames.label) s.path.setAttributeNS(TP_NS, 'tp:frame', frames.label); // the frame it was drawn on
+  tagInk(s.path);
   return s;
 }
 
 function undo() {
+  if (shapes.cancel()) { updateStatus(); return; } // what is half drawn goes first
   const u = state.undo.pop();
   if (u) ink.undoStep(u);
   updateStatus();
@@ -1203,9 +1219,19 @@ function onPointerDown(e) {
   if ((e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32)) || (state.erasing && left)) {
     gesture = { type: 'erase', id: e.pointerId, removed: [] };
     ink.eraseAt(e.clientX, e.clientY, gesture.removed);
+  } else if (exact() && left) {
+    // On a node: it is held, to drag. Elsewhere a click: the graph's next vertex, or where a text starts.
+    if (!shapes.press(e.clientX, e.clientY, state.drawTool, state.color, state.colorFrom)) {
+      e.preventDefault();
+      return;
+    }
+    gesture = { type: 'node', id: e.pointerId };
   } else if (state.drawing && left) {
     gesture = { type: 'stroke', id: e.pointerId, ...beginStroke(e.clientX, e.clientY) };
-  } else return;
+  } else {
+    if (left && shapes.foldUnder(e.clientX, e.clientY)) e.preventDefault(); // no tool: a click folds a text away or back out
+    return;
+  }
   try { ui.canvas.setPointerCapture(e.pointerId); } catch { /* not an active pointer */ }
   e.preventDefault();
 }
@@ -1216,14 +1242,18 @@ function onPointerMove(e) {
     ui.hint.textContent = hit ? `${hit.color}  ${hit.from}` : '';
     return;
   }
+  // With no tool it marks the vertex or edge whose text a click would fold.
+  if (!gesture && (exact() || toolNow() === 'move')) shapes.hover(e.clientX, e.clientY);
   if (gesture?.id !== e.pointerId) return;
   if (gesture.type === 'stroke') ink.extend(gesture, coalesced(e));
+  else if (gesture.type === 'node') shapes.dragTo(e.clientX, e.clientY);
   else for (const [x, y] of coalesced(e)) ink.eraseAt(x, y, gesture.removed);
 }
 
 function onPointerUp(e) {
   if (gesture?.id !== e.pointerId) return;
   if (gesture.type === 'stroke') ink.commit(gesture);
+  else if (gesture.type === 'node') shapes.release();
   else ink.finishErase(gesture.removed);
   gesture = null;
 }
@@ -1301,6 +1331,7 @@ function sketchDocument() {
 
 async function save() {
   if (!state.model || state.saving) return;
+  shapes.finish(); // a line or a text still being made is part of the sketch
   // A sketch file holds the ink of one direction: saving another's replaces it.
   if (state.sketchMtime && state.sketchWiped && !confirm(`${sketchFile} still waits for the AI, with ink `
       + 'drawn from another direction, which turning the view wiped from here. Saving replaces it with '
@@ -1430,6 +1461,9 @@ INK_COLORS.forEach((_, i) => {
 const picker = pickerButtons('the model', false); // no key: the number keys look from the standard directions here
 ui.picked = picker.picked;
 ui.picked.addEventListener('click', () => { if (state.picked) selectInk(state.picked.color, state.picked.from); });
+// More colours, folded away, and the one last taken from them.
+const more = moreColors((color) => selectInk(color, null));
+ui.swatches.append(more.chosen, more.more);
 ui.swatches.append(ui.picked, picker.pipette);
 for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
 ui.undo.addEventListener('click', undo);
@@ -1470,6 +1504,11 @@ window.addEventListener('keydown', (e) => {
   else if (key === 't') setTransparent(!state.transparent);
   else if (key === 'o' && !sketching()) setPerspective(!state.perspective);
   else if (key === 'p') setTool('pen');
+  else if (key === 'l') setTool('line');
+  else if (key === 'a') setTool('arrow');
+  else if (key === 'n') setTool('text');
+  else if (key === 'enter') shapes.finish();
+  else if (key === 'escape' && shapes.cancel()) updateStatus(); // stops going on from a vertex, keeps the tool
   else if (key === 'i') setTool('pick');
   else if (key === 'x') setTool('erase');
   else if (key === 'escape') setTool('move');

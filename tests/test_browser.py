@@ -2478,6 +2478,167 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual(got["stroke"], [hit["color"], hit["from"]])
         self.assertIsNone(got["plain"])
 
+    def test_line_arrow_and_text_tools(self):
+        # The mouse's exact tools (SPEC.md §3.2), on a sheet. Line and Arrow draw one graph: a
+        # click puts a vertex, joined to the one started from; edges that end at a point share
+        # its vertex, which a drag moves with all of them. Text is typed. The eraser takes
+        # each edge and text whole, and each step undoes.
+        self.open_viewer()
+        got = self.m.run("""
+            const at = (x, y) => screen(tp.state.ref, x, y);
+            const click = (x, y) => { fire('pointerdown', at(x, y), 'mouse'); fire('pointerup', at(x, y), 'mouse'); };
+            const drag = (a, b) => { fire('pointerdown', at(...a), 'mouse'); fire('pointermove', at(...b), 'mouse'); fire('pointerup', at(...b), 'mouse'); };
+            const TP = 'urn:tracepaper:0', ink = () => [...tp.state.ink.children];
+            const edges = () => ink().filter((p) => p.localName === 'path').map((p) => p.getAttributeNS(TP, 'tool') + ' ' + p.getAttribute('d').split(' M')[0]);
+            const tool = (name) => document.querySelector(`[data-tool="${name}"]`).click();
+            const key = (k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k }));
+            tool('line');
+            click(10, 5); click(30, 5); click(30, 20);
+            fire('pointermove', at(20, 30), 'mouse');
+            const rubber = ink().at(-1).getAttribute('d'); // from the vertex started from to the pointer
+            click(10, 5); // onto the first vertex: a triangle, and on from there
+            key('Enter'); // stops
+            const triangle = edges();
+            click(30, 20); click(50, 20); // from a vertex, a branch
+            stage.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse',
+              button: 2, buttons: 2, clientX: at(70, 30).x, clientY: at(70, 30).y })); // a right click stops going on
+            const stopped = tp.shapes.start;
+            click(80, 30); // a start with nothing to follow
+            key('Escape');
+            const still = tp.state.tool, started = tp.shapes.start; // Esc stopped going on, kept the tool
+            tool('arrow');
+            click(60, 5); click(30, 5); // an arrow onto a vertex, going on from there as a line does
+            const afresh = tp.shapes.start && tp.shapes.start.at.join(' ');
+            key('Enter');
+            const graph = edges();
+            drag([30, 5], [35, 0]); // a vertex of three edges
+            const moved = edges();
+            tp.undo();
+            const unmoved = edges();
+            drag([50, 20], [30, 20]); // dropped on another vertex: its edge is gone
+            const merged = edges().length;
+            tp.undo();
+            // Text: a vertex's text. On empty space, a new vertex with one; on a vertex, its own.
+            const typed = (value) => new Promise((resolve) => setTimeout(() => {
+              const input = document.querySelector('.tpv-textentry');
+              input.value = value;
+              input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+              resolve();
+            }, 50));
+            const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            tool('text');
+            (async () => {
+              click(20, 40);
+              await typed(' R5, 2 mm deeper ');
+              const t = ink().at(-1);
+              const text = [t.localName, t.getAttributeNS(TP, 'tool'), t.textContent, t.getAttribute('transform'),
+                            t.getAttribute('fill'), !document.querySelector('.tpv-textentry')];
+              click(30, 5); // a vertex of the graph, without a text yet
+              await typed('corner');
+              const corner = ink().at(-1);
+              const onVertex = [corner.textContent, corner.getAttribute('transform')];
+              click(30, 5); // again: folded away
+              const folded = [corner.textContent, corner.getAttributeNS(TP, 'note')];
+              click(30, 5); // and back out
+              const unfolded = [corner.textContent, corner.getAttributeNS(TP, 'note')];
+              const r0 = t.getBoundingClientRect();
+              const on = { x: r0.left + r0.width / 2, y: r0.top + r0.height / 2 };
+              fire('pointerdown', on, 'mouse'); fire('pointerup', on, 'mouse'); // on the text itself: typed again
+              await typed('R6');
+              const retyped = t.textContent;
+              tp.undo();
+              // An edge takes a text by a click on it: at its middle, folded by another click.
+              click(20, 5);
+              await typed('top');
+              const top = ink().at(-1);
+              const onEdge = [top.textContent, top.getAttributeNS(TP, 'on'), top.getAttribute('transform')];
+              click(20, 5);
+              const edgeFolded = [top.textContent, top.getAttributeNS(TP, 'note')];
+              click(20, 5);
+              drag([30, 5], [35, 0]); // the vertex, with its edges, its text and its edges' texts
+              const together = [edges()[0], corner.getAttribute('transform'), top.getAttribute('transform')];
+              tp.undo();
+              const apart = top.getAttribute('transform');
+              const steps = tp.state.undo.length;
+              await frames();
+              const dots = document.querySelectorAll('.tpv-node').length;
+              // With no tool, a click on a text folds it away, and one on its "…" brings it back.
+              tp.setTool('move');
+              const onText = () => { const b = t.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; };
+              let q = onText(); fire('pointerdown', q, 'mouse'); fire('pointerup', q, 'mouse');
+              const noTool = [t.textContent];
+              q = onText(); fire('pointerdown', q, 'mouse'); fire('pointerup', q, 'mouse');
+              noTool.push(t.textContent);
+              click(20, 40); // or one on its vertex, as with Text on
+              noTool.push(t.textContent);
+              click(20, 40);
+              tool('erase');
+              const r = t.getBoundingClientRect();
+              const over = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+              fire('pointerdown', over, 'mouse'); fire('pointerup', over, 'mouse');
+              fire('pointerdown', at(20, 4), 'mouse'); fire('pointermove', at(20, 5), 'mouse'); fire('pointerup', at(20, 5), 'mouse');
+              const erased = [edges().length, ink().filter((p) => p.localName === 'text').map((p) => p.textContent)];
+              tp.undo(); tp.undo();
+              await frames();
+              done({ rubber, triangle, still, started, stopped, afresh, graph, moved, unmoved, merged, text, onVertex, folded,
+                     unfolded, retyped, noTool, onEdge, edgeFolded, together, apart, steps, dots, erased, back: ink().length,
+                     hidden: document.querySelectorAll('.tpv-node').length });
+            })();
+        """)
+        self.assertEqual(got["rubber"], "M30 20 L20 30")
+        self.assertEqual(got["triangle"], ["line M10 5 L30 5", "line M30 5 L30 20", "line M30 20 L10 5"])
+        self.assertEqual([got["still"], got["started"], got["stopped"], got["afresh"]], ["line", None, None, "30 5"])
+        self.assertEqual(got["graph"], got["triangle"] + ["line M30 20 L50 20", "arrow M60 5 L30 5"])
+        # (30, 5) is one vertex of two of the triangle's edges and of the arrow.
+        self.assertEqual(got["moved"], ["line M10 5 L35 0", "line M35 0 L30 20", "line M30 20 L10 5", "line M30 20 L50 20",
+                                        "arrow M60 5 L35 0"])
+        self.assertEqual(got["unmoved"], got["graph"])
+        self.assertEqual(got["merged"], 4)
+        self.assertEqual(got["text"], ["text", "text", "R5, 2 mm deeper", "translate(20 40) scale(1,-1)", "#e11d48", True])
+        self.assertEqual(got["onVertex"], ["corner", "translate(30 5) scale(1,-1)"])
+        self.assertEqual(got["folded"], ["…", "corner"])
+        self.assertEqual(got["unfolded"], ["corner", None])
+        self.assertEqual(got["retyped"], "R6")
+        self.assertEqual(got["noTool"], ["…", "R5, 2 mm deeper", "…"])
+        self.assertEqual(got["onEdge"], ["top", "edge", "translate(20 5) scale(1,-1) rotate(0)"])  # along its edge
+        self.assertEqual(got["edgeFolded"], ["…", "top"])
+        self.assertEqual(got["together"], ["line M10 5 L35 0", "translate(35 0) scale(1,-1)",
+                                           "translate(22.5 2.5) scale(1,-1) rotate(11.3)"])
+        self.assertEqual(got["apart"], "translate(20 5) scale(1,-1) rotate(0)")
+        self.assertEqual(got["steps"], 8)  # five edges and three texts
+        self.assertEqual(got["dots"], 6)  # the graph's vertices, shared ones once, and the text's own: an edge's text has none
+        self.assertEqual(got["erased"], [4, ["corner"]])  # a text, and the one edge the eraser crossed, with its text
+        self.assertEqual(got["back"], 8)
+        self.assertEqual(got["hidden"], 0)  # with the eraser on, no dots
+
+        # Over a 3D view, the same tools, beside the pen.
+        self.open_viewer("core.glb")
+        got = self.m.run("""
+            const t = window.tracepaper3d, canvas = document.getElementById('tpv-canvas');
+            const layer = document.getElementById('tp-sketch'), r = canvas.getBoundingClientRect();
+            const send = (type, fx, fy) => canvas.dispatchEvent(new PointerEvent(type, {
+              bubbles: true, cancelable: true, pointerId: 9, pointerType: 'mouse', isPrimary: true,
+              clientX: r.left + fx * r.width, clientY: r.top + fy * r.height,
+              button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1 }));
+            const click = (fx, fy) => { send('pointerdown', fx, fy); send('pointerup', fx, fy); };
+            const ends = (p) => p.getAttribute('d').split(' M')[0].slice(1).split(' L');
+            t.ready.then(() => {
+              document.querySelector('[data-tool="line"]').click();
+              click(0.3, 0.3); click(0.5, 0.3); click(0.5, 0.5); click(0.5, 0.5); // the vertex started from again: stops
+              document.querySelector('[data-tool="arrow"]').click();
+              const pressed = [...document.querySelectorAll('[data-tool][aria-pressed="true"]')].map((b) => b.dataset.tool);
+              click(0.7, 0.7); click(0.5, 0.5); // onto the line's last vertex
+              const [a, b, arrow] = [...layer.children];
+              send('pointerdown', 0.5, 0.5); send('pointermove', 0.55, 0.6); send('pointerup', 0.55, 0.6);
+              // The arrow goes on from the vertex it ended on: the line to the pointer is no edge.
+              done({ pressed, tools: [...layer.children].map((p) => p.getAttributeNS('urn:tracepaper:0', 'tool')).filter(Boolean),
+                     shared: ends(a)[1] === ends(b)[0], onto: ends(arrow)[1] === ends(b)[1], together: ends(arrow)[1] === ends(b)[1] });
+            });
+        """)
+        self.assertEqual(got["pressed"], ["arrow"])
+        self.assertEqual(got["tools"], ["line", "line", "arrow"])
+        self.assertTrue(got["shared"] and got["onto"] and got["together"], got)
+
     def test_erase_with_the_mouse(self):
         # On a sheet: Erase takes the strokes the mouse drags over, whole, and Undo brings them back.
         self.open_viewer()

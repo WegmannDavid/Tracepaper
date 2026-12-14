@@ -502,11 +502,11 @@ When the person presses Save on a view, the viewer writes `<view>.sketch.svg` ne
 </g>
 ```
 
-Each stroke is one `path` in the drawing's coordinates, using only `M` and `L` commands. Its `stroke-width` is in pixels on screen. `tp:frame` says which frame was shown when it was drawn, for a scene with frames.
+Each stroke of the pen is one `path` in the drawing's coordinates, using only `M` and `L` commands. Its `stroke-width` is in pixels on screen. `tp:frame` says which frame was shown when it was drawn, for a scene with frames.
 
 The person can also ink in a colour picked from the drawing. A stroke drawn that way carries `tp:color-from`: the id of the element the colour was picked from. That's the nearest element with an id: the shape itself (`<part>-cut-1`, `<part>-edges`), the dimension it belongs to, or its layer. It usually means the stroke belongs with that element, for example an extension of it.
 
-Strokes are rough by design. They show the general shape of a change and where it goes. Exact sizes are negotiated afterwards. A handwritten number or note next to a sketch is just more strokes. Colours mean only what the person says they mean.
+Strokes are rough by design. They show the general shape of a change and where it goes. Exact sizes are negotiated afterwards. A handwritten number or note next to a sketch is just more strokes. What the person means exactly, they draw with the mouse's tools (§3.2): a graph's vertices and a typed text are as they put them. Colours mean only what the person says they mean.
 
 ### 3.1 Sketches over 3D views
 
@@ -527,6 +527,23 @@ Ink belongs to the direction it was drawn from, so the viewer doesn't turn the v
 2. Write the `.tp.json` beside it: where it comes from, what starts hidden, the sections and projections worth naming, and their dimensions; for parts that move, sliders and moves (§2.13). Which ones to show is worked out in conversation.
 3. Check each view with `tracepaper render build/part.step#section-a`, which draws it as the viewer does (SVG and PNG) and says what is wrong in the `.tp.json`, if anything, and each slicer project with `tracepaper render build/print/plate.3mf` (§2.9). Look at the PNG.
 
+### 3.2 The graph and texts
+
+Beside the pen, which draws by hand, the person has tools that draw with the mouse. What they draw lies in the ink layer among the strokes, and says which tool made it in `tp:tool`; a stroke of the pen has none. `tp:frame` and `tp:color-from` are as on strokes.
+
+```xml
+<path tp:tool="line" stroke="#2563eb" … d="M20 10 L60 10"/>
+<path tp:tool="line" stroke="#2563eb" … d="M60 10 L60 40"/>
+<path tp:tool="arrow" stroke="#e11d48" … d="M90 60 L60 40 M66.1 46.9 L60 40 L67 39.9"/>
+<text tp:tool="text" fill="#e11d48" font-family="sans-serif" font-size="4.2" dx="0.7em" dy="0.35em"
+      transform="translate(60 40) scale(1,-1)">R5, 2 mm deeper</text>
+```
+
+- **The graph.** The Line and Arrow tools draw one graph for the whole sketch: vertices, and edges between two of them. Each edge is a path of its own, from one vertex to the other, in its colour: `M x y L x y`. A **`line`** has no direction. An **`arrow`** points from its first point, its tail, to its second, its head; the rest of its path draws the head, as large as it was on screen when the file was saved, and says nothing more. There are no vertices in the file: edges that end at the same point, to the 0.01 mm they are written in, share that vertex, and the viewer keeps it so, moving a vertex with all its edges and making two vertices one when the person drops one on the other. A polygon is a loop of edges; the graph may be in several pieces. A vertex is where the mouse was, not snapped to the drawing.
+- **`text`**: what the person typed, one line, at a vertex of the graph: `translate` gives the vertex, by the same rule as edges' ends, and the text is drawn beside it (`dx`, `dy`). A vertex with a text need not have an edge. A text the person folded away shows as `…` and carries what it says in `tp:note`; folding only tidies the view and takes nothing from what the text means. `font-size` is its letters' height in the drawing's units, as it was on screen when the file was saved. A text with `tp:on="edge"` belongs to an edge instead of a vertex: `translate` gives the middle of that edge, where it stands, turned to run along the edge, and it is no vertex.
+
+Unlike strokes, these are not rough: a typed "R5" is that value, edges that meet at a vertex are meant to meet, and a vertex can be taken as a position, though only as exact as a hand places a mouse. What an arrow points from and to, and what a text belongs to, is read from where they lie, as with strokes.
+
 **Acting on a sketch**
 
 1. Run `tracepaper inspect build`: it finds the newest `*.sketch.svg`, lists the strokes (with the frame each was drawn on), picked colours and moved labels (against the `.tp.json`), and renders the whole view, a close-up of the ink, and the close-up with the drawing faded.
@@ -545,7 +562,7 @@ If the result isn't right, the person sketches again or says so, and the loop re
 - shows, on the project page, the components and tables of variables (§2.15) among the views of their folders, each a table that unfolds, and in place of the list, as the person chooses, the build folder as a **graph**: a card for each file and a box for each folder, what a file is built from standing to its left with an arrow to it. Folders, tables and cards start folded; the graph pans and zooms. What is wrong in `uses` and `reads` (a file that isn't there, something built from itself) is said under it;
 - shows scenes in 3D, orthographic or in perspective: rotate, pan, zoom, standard directions, slices along the axes, or just the sections there, and a transparent view;
 - shows each view's tree in a panel beside it, where the person can hide and show nodes in that window, as in the OCP viewer: the node the pointer is on in the tree lights up in the view; a node's eye shows or hides it with everything inside it, also a node inside a hidden one; `Ctrl`+click on a name shows only that node, `Alt`+click hides it. The person's choices last while the window is open, including when the files are rewritten, and aren't stored;
-- lets the person drag annotations' labels, and provides a pen with a few colours, or one picked from what is shown, and an eraser that takes whole strokes, on drawings and over 3D views, where the view only pans and zooms while there is ink;
+- lets the person drag annotations' labels, and provides a pen with a few colours, or one picked from what is shown, tools that draw a graph of lines and arrows, and typed text, with the mouse (§3.2), whose vertices the person can drag afterwards, with their edges and texts, and a text they can type again or fold away, and an eraser that takes whole strokes or pieces, on drawings and over 3D views, where the view only pans and zooms while there is ink;
 - makes the annotations' text smaller or larger on drawings, through the ISO heights (*A−*, *A+*); the browser remembers it for each view, and a sketch file saved meanwhile has the annotations at that size;
 - moves a scene's parts by its sliders (§2.13), live in 3D and in sections, the same in every window of the scene;
 - steps through a scene's frames (§2.10) and shows its fields (§2.11), in the panel;

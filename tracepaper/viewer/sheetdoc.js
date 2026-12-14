@@ -176,6 +176,12 @@ export function inkBounds(ink) {
       x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
     }
   }
+  for (const t of ink.querySelectorAll('text')) { // from its start, about as wide as its letters
+    const [x, y] = ((t.getAttribute('transform') ?? '').match(NUMBER) ?? [0, 0]).map(Number);
+    const size = parseFloat(t.getAttribute('font-size')) || 0;
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x + 0.6 * size * t.textContent.length);
+    y0 = Math.min(y0, y - 0.3 * size); y1 = Math.max(y1, y + size);
+  }
   return x0 <= x1 ? { x0, y0, x1, y1 } : null;
 }
 

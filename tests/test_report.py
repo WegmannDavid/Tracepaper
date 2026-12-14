@@ -87,6 +87,50 @@ class ReportTest(unittest.TestCase):
         # Against the annotations its .tp.json gives the view.
         self.assertIn("Moved labels: 2\n  d-length  offset: -16 -> -22\n  d-length  text-at: 0.5 -> 0.667", report)
 
+    def test_graph_and_texts(self):
+        # What the mouse's tools drew (SPEC.md §3.2) is listed apart from the pen's strokes: the
+        # Line and Arrow tools' edges as one graph, by its vertices, and the texts as typed.
+        path = scene_sketch(self.dir)
+        tree = ET.parse(path)
+        sketch = tree.getroot().find(f".//{{{SVG_NS}}}g[@id='tp-sketch']")
+        tool = f"{{{TP_NS}}}tool"
+        for d in ("M20 10 L60 10", "M60 10 L60 40.25", "M60 40.25 L20 10"):  # a triangle
+            ET.SubElement(sketch, f"{{{SVG_NS}}}path", {tool: "line", "stroke": "#2563eb", "d": d})
+        ET.SubElement(sketch, f"{{{SVG_NS}}}path", {tool: "arrow", "stroke": "#e11d48",  # onto its corner
+                                                    "d": "M90 60 L60 40.25 M66.1 46.9 L60 40.25 L69 41.9"})
+        ET.SubElement(sketch, f"{{{SVG_NS}}}path", {tool: "line", "stroke": "#e11d48", "d": "M0 0 L5 5"})  # apart
+        text = ET.SubElement(sketch, f"{{{SVG_NS}}}text", {tool: "text", "fill": "#16a34a", "font-size": "4",
+                                                           "transform": "translate(92 61.5) scale(1,-1)"})
+        text.text = "R5, 2 mm deeper"
+        tree.write(path, encoding="unicode")
+        report = inspect(self.dir, self.dir / "images")
+        self.assertIn("Strokes: 1 ", report)  # the pen's only
+        self.assertIn("Graph: 7 vertices, 5 edges, in 3 pieces", report)
+        self.assertIn("vertices:  v1 (20, 10)   v2 (60, 10)   v3 (60, 40.25)   v4 (90, 60)   v5 (0, 0)   v6 (5, 5)   v7 (92, 61.5)", report)
+        self.assertIn("#2563eb  v3 – v1", report)
+        self.assertIn("#e11d48  v4 → v3", report)  # tail to head, not its head's lines
+        self.assertIn("    v1 v2 v3 v4\n    v5 v6\n    v7", report)
+        self.assertIn("#16a34a  'R5, 2 mm deeper' at v7", report)  # a text stands at a vertex: here its own
+
+        # A piece whose every vertex has two edges is a closed loop. A folded text shows "…" and
+        # keeps what it says beside it; one at an edge's end is at that vertex.
+        sketch.remove(sketch.findall(f"{{{SVG_NS}}}path")[4])
+        text.text = "…"
+        text.set(f"{{{TP_NS}}}note", "R5, 2 mm deeper")
+        text.set("transform", "translate(60 10) scale(1,-1)")
+        tree.write(path, encoding="unicode")
+        report = inspect(self.dir, self.dir / "images")
+        self.assertIn("    v1 v2 v3  (a closed loop)", report)
+        self.assertIn("#16a34a  'R5, 2 mm deeper' at v2  (folded away)", report)
+
+        # A text on an edge stands at the edge's middle, and is no vertex.
+        text.set(f"{{{TP_NS}}}on", "edge")
+        text.set("transform", "translate(60 25.13) scale(1,-1) rotate(-90)")  # an edge's middle, as written
+        tree.write(path, encoding="unicode")
+        report = inspect(self.dir, self.dir / "images")
+        self.assertIn("#16a34a  'R5, 2 mm deeper' on v2 – v3  (folded away)", report)
+        self.assertIn("Graph: 5 vertices, 4 edges, in 2 pieces ", report)
+
     def test_nodes_shown_inside_hidden_ones(self):
         # As the viewer saves them: a hidden layer (visibility, not display), one of its
         # sublayers shown again, the other hidden with it.

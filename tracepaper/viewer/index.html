@@ -16,6 +16,9 @@
   <div class="tpv-sketchtools">
     <div class="tpv-group" role="group" aria-label="Tool">
       <button data-tool="pen" class="tpv-icon" title="Pen (P)" aria-label="Pen"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 2.3a1.6 1.6 0 0 1 2.4 2.4L5.4 13 2.2 13.8 3 10.6z"/><path d="M9.8 3.8l2.4 2.4"/></svg></button>
+      <button data-tool="line" class="tpv-icon" aria-pressed="false" title="Line: click to put vertices, each joined to the last; click a vertex to go on from it or end on it, drag one to move it; a right click or Enter stops (L)" aria-label="Line"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12.5 6 4l4.5 6.5 3-5.5"/><circle cx="2.5" cy="12.5" r="1"/><circle cx="6" cy="4" r="1"/><circle cx="10.5" cy="10.5" r="1"/><circle cx="13.5" cy="5" r="1"/></svg></button>
+      <button data-tool="arrow" class="tpv-icon" aria-pressed="false" title="Arrow: as Line, each edge pointing from the vertex before to the next; a right click or Enter stops (A)" aria-label="Arrow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3"/><path d="M7.5 3H13v5.5"/></svg></button>
+      <button data-tool="text" class="tpv-icon" aria-pressed="false" title="Text: click a vertex, an edge or empty space, type, Enter; click a vertex or edge with a text to fold it away or back (N)" aria-label="Text"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5v-1h9v1"/><path d="M8 3.5v9"/><path d="M6.3 12.5h3.4"/></svg></button>
       <button data-tool="erase" class="tpv-icon" title="Erase whole strokes with the mouse (X)" aria-label="Erase"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.3 2.6l4.1 4.1a1 1 0 0 1 0 1.4L8.6 12.9H5.4L2.6 10.1a1 1 0 0 1 0-1.4L7.9 2.6a1 1 0 0 1 1.4 0z"/><path d="M5.2 6.2l4.6 4.6M5 13.5h8.5"/></svg></button>
     </div>
     <div class="tpv-group" id="tpv-swatches" role="group" aria-label="Ink colour"></div>
@@ -61,7 +64,7 @@
     <h2 class="tpv-section" id="tpv-fields-head" hidden>Fields</h2>
     <div id="tpv-fields" class="tpv-frames"></div>
     <div class="tpv-help">
-      <p><kbd>P</kbd> pen · <kbd>X</kbd> erase · <kbd>Esc</kbd> neither: drag a label to move it · <kbd>F</kbd> fit · <kbd>1</kbd>–<kbd>4</kbd> colour ·
+      <p><kbd>P</kbd> pen · <kbd>L</kbd> line · <kbd>A</kbd> arrow · <kbd>N</kbd> text · <kbd>X</kbd> erase · <kbd>Esc</kbd> neither: drag a label to move it · <kbd>F</kbd> fit · <kbd>1</kbd>–<kbd>4</kbd> colour ·
         <kbd>I</kbd> pick a colour from the sheet · <kbd>5</kbd> the picked colour</p>
       <p>Save writes <code>&lt;sheet&gt;.sketch.svg</code> next to the sheet. Then tell the AI what you drew.</p>
     </div>

@@ -8,6 +8,7 @@ with the drawing faded, for ink in a colour of the sheet.
 from __future__ import annotations
 
 import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -111,19 +112,50 @@ def _ink_layer(root: ET.Element) -> Optional[ET.Element]:
 
 
 def _points(d: str) -> list:
-    nums = [float(v) for v in d.replace("M", " ").replace("L", " ").replace(",", " ").split()]
+    nums = [float(v) for v in re.sub(r"[MLZz,]", " ", d).split()]
     return list(zip(nums[0::2], nums[1::2]))
 
 
 def strokes(root: ET.Element) -> list:
+    """The ink, in the order drawn (SPEC.md §3, §3.2). Each piece has its tool ("pen", "line",
+    "arrow" or "text"), colour, where the colour was picked from, the frame it was drawn at,
+    and its points: a pen stroke's samples, an edge's two vertices (an arrow's from its first
+    to its second), a text's start (with text and size, its letters' height)."""
     ink = _ink_layer(root)
     out = []
-    for p in ink.findall(f"{SVG}path") if ink is not None else []:
-        pts = _points(p.get("d", ""))
-        if pts:
-            out.append({"color": p.get("stroke"), "from": p.get(f"{TP}color-from"), "points": pts,
-                        "frame": p.get(f"{TP}frame")})
+    for el in ink if ink is not None else []:
+        kind, tool = el.tag.rpartition("}")[2], el.get(f"{TP}tool") or "pen"
+        piece = {"tool": tool, "from": el.get(f"{TP}color-from"), "frame": el.get(f"{TP}frame")}
+        if kind == "path":
+            d = el.get("d", "")
+            pts = _points(d)
+            if not pts:
+                continue
+            if tool in ("line", "arrow"):
+                pts = pts[:2]  # an arrow's rest draws its head
+                if len(pts) < 2:
+                    continue
+            piece.update(color=el.get("stroke"), points=pts)
+        elif kind == "text":
+            at = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?(?:e-?\d+)?", el.get("transform", ""))[:2]]
+            if len(at) < 2:
+                continue
+            note = el.get(f"{TP}note")  # what a folded text says, while it shows only "…"
+            piece.update(tool="text", color=el.get("fill"), points=[tuple(at)], folded=note is not None,
+                         on_edge=el.get(f"{TP}on") == "edge",
+                         text="".join(el.itertext()) if note is None else note, size=float(el.get("font-size") or 0))
+        else:
+            continue
+        out.append(piece)
     return out
+
+
+def _extent(piece: dict) -> list:
+    """Points that bound a piece of ink: a text's are its start and, roughly, its far corner."""
+    if piece["tool"] != "text":
+        return piece["points"]
+    (x, y), size = piece["points"][0], piece["size"]
+    return [(x, y - 0.3 * size), (x + 0.6 * size * len(piece["text"]), y + size)]
 
 
 def moved_labels(sketch: ET.Element, sheet: Optional[ET.Element]) -> list:
@@ -255,23 +287,97 @@ def inspect(path: Path, out_dir: Optional[Path] = None) -> str:
             lines.append(f"  shown inside hidden: {', '.join(shown)}")
 
     ink = strokes(root)
-    lines.append(f"\nStrokes: {len(ink)} " + (
-        "(mm on the plane the view looked at, y up: model point = origin + x·xdir + y·(normal × xdir), "
-        "at some depth along normal)" if model else "(the sheet's mm, y up; where they lie in the plot below each)"
-        if plot else "(model mm, y up)"))
-    for i, s in enumerate(ink, 1):
+    units = ("(mm on the plane the view looked at, y up: model point = origin + x·xdir + y·(normal × xdir), "
+             "at some depth along normal)" if model else "(the sheet's mm, y up; where they lie in the plot below each)"
+             if plot else "(model mm, y up)")
+    at = lambda p: f"({fmt(p[0], 2)}, {fmt(p[1], 2)})"  # a point the mouse placed: exact
+
+    def listed(title, tool, describe):
+        pieces = [s for s in ink if s["tool"] == tool]
+        if not pieces and tool != "pen":
+            return
+        lines.append(f"\n{title}: {len(pieces)} {units if tool == 'pen' else ''}".rstrip())
+        for i, s in enumerate(pieces, 1):
+            line = f"  {i:>3}  {s['color']}  {describe(s)}"
+            if s["from"]:
+                layer = _layer_of(root, s["from"])
+                line += f"  colour of {s['from']}" + (f" ({layer})" if layer else "")
+            if s["frame"]:
+                line += f"  drawn at {s['frame']}"
+            lines.append(line)
+            if plot:
+                lines.append(f"         {plots.stroke_report(root, s['points'])}")
+
+    def stroke(s):  # drawn by hand: rough
         x0, y0, x1, y1 = _bounds(s["points"])
         (sx, sy), (ex, ey) = s["points"][0], s["points"][-1]
-        line = (f"  {i:>3}  {s['color']}  {len(s['points']):>4} pts  x {x0:.1f}..{x1:.1f}  y {y0:.1f}..{y1:.1f}"
+        return (f"{len(s['points']):>4} pts  x {x0:.1f}..{x1:.1f}  y {y0:.1f}..{y1:.1f}"
                 f"  from ({sx:.1f}, {sy:.1f}) to ({ex:.1f}, {ey:.1f})")
-        if s["from"]:
-            layer = _layer_of(root, s["from"])
-            line += f"  colour of {s['from']}" + (f" ({layer})" if layer else "")
-        if s["frame"]:
-            line += f"  drawn at {s['frame']}"
-        lines.append(line)
-        if plot:
-            lines.append(f"         {plots.stroke_report(root, s['points'])}")
+
+    listed("Strokes", "pen", stroke)
+    # The graph the Line, Arrow and Text tools drew: edges that end at the same point share a
+    # vertex, and a text stands at one.
+    edges = [s for s in ink if s["tool"] in ("line", "arrow")]
+    texts = [s for s in ink if s["tool"] == "text"]
+    if edges or texts:
+        number = {}  # vertex -> its number, in the order met
+        for s in edges + [t for t in texts if not t["on_edge"]]:
+            for p in s["points"]:
+                number.setdefault(p, len(number) + 1)
+
+        def where(text):  # the vertex a text stands at, or the edge it stands on, at its middle
+            v = text["points"][0]
+            if not text["on_edge"]:
+                return f"at v{number[v]}"
+            for s in edges:
+                a, b = s["points"]
+                if math.dist(v, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) < 0.011:
+                    return f"on v{number[a]} {'→' if s['tool'] == 'arrow' else '–'} v{number[b]}"
+            return f"at {at(v)}, on an edge that is gone"
+        piece_of = {v: v for v in number}  # union-find over the vertices
+
+        def top(v):
+            while piece_of[v] != v:
+                v = piece_of[v]
+            return v
+        for s in edges:
+            piece_of[top(s["points"][0])] = top(s["points"][1])
+        pieces = {}
+        for v in number:
+            pieces.setdefault(top(v), []).append(v)
+        lines.append(f"\nGraph: {len(number)} vertices, {len(edges)} edges, in {len(pieces)} "
+                     f"piece{'s' if len(pieces) > 1 else ''} (drawn with the mouse; vertices where it put them)")
+        lines.append("  vertices:  " + "   ".join(f"v{n} {at(v)}" for v, n in number.items()))
+        lines.append("  edges (→ for an arrow, from its tail to its head):")
+        for s in edges:
+            a, b = s["points"]
+            line = f"    {s['color']}  v{number[a]} {'→' if s['tool'] == 'arrow' else '–'} v{number[b]}"
+            if s["from"]:
+                layer = _layer_of(root, s["from"])
+                line += f"  colour of {s['from']}" + (f" ({layer})" if layer else "")
+            if s["frame"]:
+                line += f"  drawn at {s['frame']}"
+            lines.append(line)
+            if plot:
+                lines.append(f"         {plots.stroke_report(root, s['points'])}")
+        if texts:
+            lines.append("  texts (typed; each at a vertex or on an edge):")
+        for s in texts:
+            line = f"    {s['color']}  {s['text']!r} {where(s)}" + ("  (folded away)" if s["folded"] else "")
+            if s["from"]:
+                layer = _layer_of(root, s["from"])
+                line += f"  colour of {s['from']}" + (f" ({layer})" if layer else "")
+            if s["frame"]:
+                line += f"  drawn at {s['frame']}"
+            lines.append(line)
+            if plot:
+                lines.append(f"         {plots.stroke_report(root, s['points'])}")
+        lines.append("  pieces:")
+        for members in pieces.values():
+            inside = [s for s in edges if s["points"][0] in members]
+            degree = {v: sum(v in s["points"] for s in inside) for v in members}
+            loop = len(inside) == len(members) and all(d == 2 for d in degree.values())
+            lines.append("    " + " ".join(f"v{number[v]}" for v in members) + ("  (a closed loop)" if loop else ""))
 
     if not model and not plot:  # nothing to move on a model or a plot
         if scene:
@@ -293,7 +399,7 @@ def inspect(path: Path, out_dir: Optional[Path] = None) -> str:
     stem = sketch_path.name[: -len(SKETCH_SUFFIX)]
     images = [(out_dir / f"{stem}-full.png", None, False, f"the whole {'view' if model else 'sheet'} with the ink")]
     if ink:
-        x0, y0, x1, y1 = _bounds([p for s in ink for p in s["points"]])
+        x0, y0, x1, y1 = _bounds([p for s in ink for p in _extent(s)])
         margin = max(5.0, 0.25 * max(x1 - x0, y1 - y0))
         box = (math.floor(x0 - margin), math.floor(y0 - margin), math.ceil(x1 + margin), math.ceil(y1 + margin))
         images += [(out_dir / f"{stem}-closeup.png", box, False, "close-up of the ink"),

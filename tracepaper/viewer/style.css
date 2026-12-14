@@ -542,3 +542,22 @@ button.tpv-gtwisty { width: 20px; padding: 2px 0; }
 .tpv-gcode-lines:empty { display: none; }
 .tpv-gcode-note { margin: 0; font-size: 12px; color: var(--muted); }
 .tpv-gcode-note.stale { color: var(--warn); }
+
+/* The field the Text tool types into, where the text will stand. */
+.tpv-textentry { position: fixed; z-index: 30; min-width: 60px; width: 220px; padding: 1px 3px; border: 1px dashed currentColor;
+  border-radius: 3px; background: rgba(255, 255, 255, 0.85); font-family: sans-serif; line-height: 1.2; outline: none; }
+/* The nodes of what the Line, Arrow and Text tools drew, while one of them is on. */
+.tpv-nodes { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+.tpv-node { position: absolute; width: 10px; height: 10px; margin: -6.5px 0 0 -6.5px; border: 1.5px solid currentColor; border-radius: 50%; background: #fff; }
+/* All the same size; the one the pointer docks onto has a wider ring, its white inside as it was. */
+.tpv-node.on { box-shadow: 0 0 0 3px currentColor; }
+/* The edge the Text tool would take, or is typing a text for. */
+.tpv-edge-on { stroke-width: 5px; }
+/* More ink colours, folded out below their button. */
+.tpv-more { position: relative; display: grid; }
+.tpv-more-button { width: 20px; padding: 0; display: grid; place-items: center; }
+.tpv-more-fold { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 40; display: grid;
+  grid-template-columns: repeat(4, 26px); gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel, #fff); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
+.tpv-more-fold[hidden] { display: none; }
+.tpv-more-fold .tpv-swatch { height: 26px; }

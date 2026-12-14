@@ -2,7 +2,7 @@
 // constraint labels and sketch on top, with the mouse or a tablet's pen.
 // Save writes <sheet>.sketch.svg (SPEC.md §3).
 import * as A from './annotations.js';
-import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, coalesced, pickerButtons, pxPerUnit, swatch, toLocal } from './ink.js';
+import { ERASER_CURSOR, INK_COLORS, Ink, PenInput, Shapes, coalesced, moreColors, pickerButtons, pxPerUnit, swatch, toLocal } from './ink.js';
 import { FieldView } from './fieldview.js';
 import { FramePanel } from './frames.js';
 import { cutPath, loadParts } from './livecut.js';
@@ -680,7 +680,8 @@ function updateCursor() {
   ui.stage.style.cursor = t === 'pan' || t === 'pinch' || t === 'drag' ? 'grabbing'
     : spaceHeld ? 'grab'
     : state.tool === 'erase' ? ERASER_CURSOR
-    : state.tool === 'pen' || state.tool === 'pick' || state.tool === 'measure' ? 'crosshair'
+    : state.tool === 'text' ? 'text'
+    : ['pen', 'line', 'arrow', 'pick', 'measure'].includes(state.tool) ? 'crosshair'
     : hover ? 'grab' : 'default';
 }
 
@@ -712,10 +713,16 @@ function movePinch() {
 
 const ink = new Ink({ layer: () => state.ink, ref: () => state.ref, undo: () => state.undo, changed: markDirty });
 
+const EXACT = ['line', 'arrow', 'text']; // the mouse's exact tools
+// The frame a piece of ink was drawn on.
+const tagInk = (el) => { if (frames.label) el.setAttributeNS(A.TP_NS, 'tp:frame', frames.label); };
+const shapes = new Shapes({ ink, stage: ui.stage, tag: tagInk }); // the Line, Arrow and Text tools
+const showInk = () => { if (isHidden(state.ink)) setLayerVisible(labelOf(state.ink), true); };
+
 function beginStroke(clientX, clientY) {
-  if (isHidden(state.ink)) setLayerVisible(labelOf(state.ink), true);
+  showInk();
   const s = ink.begin(clientX, clientY, state.color, state.colorFrom?.id);
-  if (frames.label) s.path.setAttributeNS(A.TP_NS, 'tp:frame', frames.label); // the frame it was drawn on
+  tagInk(s.path);
   return s;
 }
 
@@ -737,6 +744,7 @@ function endGesture() {
   const g = gesture;
   gesture = null;
   if (g?.type === 'stroke') ink.commit(g);
+  else if (g?.type === 'node') shapes.release();
   else if (g?.type === 'erase') ink.finishErase(g.removed);
   else if (g?.type === 'drag') {
     const after = A.snapshot(g.el);
@@ -773,6 +781,7 @@ function onPointerDown(e) {
     // The right button does nothing on a drawing (in 3D it turns the view), but in Measure it
     // starts the measurement again.
     if (e.button === 2 && state.tool === 'measure') measure.clear();
+    if (e.button === 2) shapes.finish(); // stops going on from a vertex, and ends a text
     return;
   }
   else if (state.tool === 'measure') {
@@ -785,9 +794,18 @@ function onPointerDown(e) {
     e.preventDefault();
     return;
   } else if (state.tool === 'pen') gesture = { type: 'stroke', id: e.pointerId, ...beginStroke(e.clientX, e.clientY) };
-  else {
-    // Neither pen nor eraser: the left button moves a label, and nothing else.
+  else if (EXACT.includes(state.tool)) {
+    // On a node: it is held, to drag. Elsewhere a click: the graph's next vertex, or where a text starts.
+    showInk();
+    if (!shapes.press(e.clientX, e.clientY, state.tool, state.color, state.colorFrom?.id)) {
+      e.preventDefault();
+      return;
+    }
+    gesture = { type: 'node', id: e.pointerId };
+  } else {
+    // No tool: the left button moves a label, or folds a text of the sketch away or back out.
     const hit = hitTest(e.clientX, e.clientY);
+    if (!hit && shapes.foldUnder(e.clientX, e.clientY)) e.preventDefault();
     if (!hit) return;
     gesture = startDrag(hit, e);
   }
@@ -806,8 +824,12 @@ function onPointerMove(e) {
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) touches.set(e.pointerId, stagePoint(e));
   if (!gesture) {
     if (e.pointerType === 'touch' || spaceHeld) return;
-    if (state.tool === 'move') setHover(hitTest(e.clientX, e.clientY)?.el ?? null);
+    if (state.tool === 'move') {
+      setHover(hitTest(e.clientX, e.clientY)?.el ?? null);
+      shapes.hover(e.clientX, e.clientY); // marks the vertex or edge whose text a click would fold
+    }
     else if (state.tool === 'pick') previewPick(e.clientX, e.clientY);
+    else if (EXACT.includes(state.tool)) shapes.hover(e.clientX, e.clientY);
     else if (state.tool === 'measure') {
       measure.move(e.clientX, e.clientY);
       if (state.measured) ui.coords.textContent += `   ${state.measured}`;
@@ -823,6 +845,7 @@ function onPointerMove(e) {
     gesture.last = q;
     applyCamera();
   } else if (gesture.type === 'stroke') ink.extend(gesture, coalesced(e));
+  else if (gesture.type === 'node') shapes.dragTo(e.clientX, e.clientY);
   else if (gesture.type === 'erase') for (const [x, y] of coalesced(e)) ink.eraseAt(x, y, gesture.removed);
   else if (gesture.type === 'drag') moveDrag(gesture, e);
 }
@@ -850,7 +873,9 @@ function onWheel(e) {
 // The measure tool (measure.js) has no button or key for now: only setTool('measure') switches to it.
 function setTool(tool) {
   if (tool === 'pick' && state.tool !== 'pick') state.prevTool = state.tool;
+  if (tool !== state.tool) shapes.finish(); // what the tool left half drawn stays
   state.tool = tool;
+  shapes.show(tool === 'text' ? 'text' : EXACT.includes(tool) ? 'graph' : null); // their nodes, to click and drag
   for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
   if (tool !== 'move') setHover(null);
   if (tool !== 'measure') measure.clear();
@@ -896,6 +921,7 @@ function pickColor(clientX, clientY) {
 }
 
 function undo() {
+  if (shapes.cancel()) return; // what is half drawn goes first
   const u = state.undo.pop();
   if (!u) return;
   if (ink.undoStep(u)) return;
@@ -922,6 +948,7 @@ function sheetCopy() {
 
 async function save() {
   if (!state.root || state.busy) return;
+  shapes.finish(); // a line or a text still being made is part of the sketch
   if (posed() !== state.sheetPose) { // the exact drawing at the sliders, not the live one
     clearTimeout(state.poseTimer);
     await redraw();
@@ -1044,9 +1071,12 @@ INK_COLORS.forEach((_, i) => {
 const picker = pickerButtons('the sheet');
 ui.picked = picker.picked;
 ui.picked.addEventListener('click', usePicked);
+// More colours, folded away, and the one last taken from them.
+const more = moreColors((color) => selectInk(color, null));
+ui.swatches.append(more.chosen, more.more);
 ui.swatches.append(ui.picked, picker.pipette);
 
-// Pen and Erase switch off again when chosen once more: then the left button only moves labels ('move').
+// A tool switches off again when chosen once more: then the left button only moves labels ('move').
 const toggleTool = (tool) => setTool(state.tool === tool ? 'move' : tool);
 for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => toggleTool(b.dataset.tool));
 ui.undo.addEventListener('click', undo);
@@ -1094,6 +1124,11 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (!spaceHeld) { spaceHeld = true; setHover(null); updateCursor(); }
   } else if (key === 'p') toggleTool('pen');
+  else if (key === 'l') toggleTool('line');
+  else if (key === 'a') toggleTool('arrow');
+  else if (key === 'n') toggleTool('text');
+  else if (key === 'enter') shapes.finish();
+  else if (key === 'escape' && shapes.cancel()) return; // stops going on from a vertex, keeps the tool
   else if (key === 'x') toggleTool('erase');
   else if (key === 'i') setTool('pick');
   else if (key === 'escape' && state.tool === 'pick') setTool(state.prevTool);
@@ -1130,4 +1165,4 @@ tablet.connect();
 
 // For debugging from the console and for tests/test_browser.py.
 window.tracepaper = { state, ready, A, Pen, pen, tablet, CLIENT, fontSizeOf, setTool, setColor, setLayerVisible, save, undo, fit,
-  renderScreen, frames, fieldView, measure, sliders };
+  renderScreen, frames, fieldView, measure, sliders, shapes };
