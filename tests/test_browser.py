@@ -227,6 +227,11 @@ class ViewerInFirefox(unittest.TestCase):
         wedge.layer("Outline").polyline("wedge", [(0, 0), (60, 0), (60, 35)], closed=True)
         wedge.layer("Dimensions").angular("d-tip", (0, 0), (60, 0), (60, 35), offset=30)
         wedge.save(cls.dir / "wedge.svg")
+        # A floor plan in mm, as large as a house: far more than a window's pixels across.
+        house = Sheet("House")
+        house.layer("Outline").polyline("walls", [(0, 0), (24000, 0), (24000, 18000), (0, 18000)], closed=True)
+        house.layer("Dimensions").linear("d-w", (0, 0), (24000, 0), "24000", dir="x", offset=-1500)
+        house.save(cls.dir / "house.svg")
         # A veneer 1 mm thick, and 0.5 mm under it a part whose edges must stay hidden.
         boxes_glb(cls.dir / "veneer.glb", [("veneer", (0, 0, 0), (100, 100, 1), (0.85, 0.85, 0.85)),
                                            ("under", (40, 40, -1), (60, 60, -0.5), (0.85, 0.85, 0.85))])
@@ -437,6 +442,32 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertEqual({state for _, state in got["again"]}, {"visible"})
         self.assertEqual(got["outline"][4:], [["Outline", "hidden"], ["Bolt", "hidden"]])
         self.assertEqual([r[0] for r in got["refolded"]], ["Sketch", "Dimensions", "Outline", "Bolt"])
+
+    def test_a_sheet_as_large_as_a_house_fits_the_window(self):
+        self.open_viewer("house.svg")
+        got = self.m.run("""
+            const r = stage.getBoundingClientRect();
+            const box = () => {  // the sheet's margins in the window
+              const { s, x, y } = tp.state.cam, w = tp.state.root.width.baseVal.value, h = tp.state.root.height.baseVal.value;
+              return [x, y, r.width - x - w * s, r.height - y - h * s].map((v) => Math.round(v * 100) / 100);
+            };
+            const out = { opened: box(), s: tp.state.cam.s };
+            const wheel = (deltaY) => stage.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true,
+              clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+            wheel(300);
+            out.further = tp.state.cam.s;
+            for (let i = 0; i < 40; i++) wheel(1000);
+            out.least = tp.state.cam.s;
+            document.getElementById('tpv-fit').click();
+            out.fitted = [box(), tp.state.cam.s];
+            done(out);
+        """)
+        self.assertLess(got["s"], 0.05)  # below the least zoom of a sheet the size of a part
+        self.assertGreaterEqual(min(got["opened"]), 31)  # the whole sheet, within the window's margin
+        self.assertLess(min(got["opened"]), 33)
+        self.assertLess(got["further"], got["s"])  # and out from there, to sketch beside it
+        self.assertAlmostEqual(got["least"], got["s"] / 4)
+        self.assertEqual(got["fitted"], [got["opened"], got["s"]])
 
     def test_lines_keep_their_width_on_screen(self):
         self.open_viewer("tree.svg")

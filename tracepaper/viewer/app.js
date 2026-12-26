@@ -22,7 +22,7 @@ import { foldable, renderTree } from './tree.js';
 
 const REF_ID = 'tpv-ref';
 const HIT_PX = 8;         // how close the pointer must be to grab a label
-const MIN_ZOOM = 0.05;
+const MIN_ZOOM = 0.05;   // the least zoom, unless the sheet is so large that it takes less to see it whole (minZoom)
 const MAX_ZOOM = 400;
 const POLL_MS = 1000;
 const TEXT_KEY = 'tpv-text:'; // + the view's name: how many steps smaller or larger this browser shows its dimensions' text
@@ -624,20 +624,33 @@ function applyCamera() {
   ui.camera.setAttribute('transform', `translate(${x} ${y}) scale(${s})`);
 }
 
-function fit() {
-  if (!state.root) return;
+// The zoom at which the whole sheet is in the window, with a margin; null without a sheet that has a size.
+function fitScale() {
+  if (!state.root) return null;
   const r = ui.stage.getBoundingClientRect();
   const w = state.root.width.baseVal.value, h = state.root.height.baseVal.value;
-  if (!(w > 0 && h > 0)) return;
-  const pad = 32;
-  const s = clamp(Math.min((r.width - 2 * pad) / w, (r.height - 2 * pad) / h), MIN_ZOOM, MAX_ZOOM);
+  const pad = 32, s = Math.min((r.width - 2 * pad) / w, (r.height - 2 * pad) / h);
+  return w > 0 && h > 0 && s > 0 ? s : null;
+}
+
+// How far out the view zooms: to MIN_ZOOM, and for a sheet as large as a building, whose fit is
+// below that, to a quarter of its fit: room to sketch beside the drawing.
+const minZoom = () => Math.min(MIN_ZOOM, (fitScale() ?? MIN_ZOOM) / 4);
+const zoomWithin = (s) => clamp(s, minZoom(), MAX_ZOOM);
+
+function fit() {
+  const fitted = fitScale();
+  if (!fitted) return;
+  const r = ui.stage.getBoundingClientRect();
+  const w = state.root.width.baseVal.value, h = state.root.height.baseVal.value;
+  const s = Math.min(fitted, MAX_ZOOM);
   state.cam = { s, x: (r.width - w * s) / 2, y: (r.height - h * s) / 2 };
   applyCamera();
 }
 
 function zoomAt(px, py, factor) {
   const c = state.cam;
-  const s = clamp(c.s * factor, MIN_ZOOM, MAX_ZOOM), f = s / c.s;
+  const s = zoomWithin(c.s * factor), f = s / c.s;
   state.cam = { s, x: px - (px - c.x) * f, y: py - (py - c.y) * f };
   applyCamera();
 }
@@ -703,7 +716,7 @@ function movePinch() {
   const [a, b] = [...touches.values()];
   if (!b) return;
   const g = gesture, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  const s = clamp(g.cam0.s * Math.hypot(b.x - a.x, b.y - a.y) / g.d0, MIN_ZOOM, MAX_ZOOM);
+  const s = zoomWithin(g.cam0.s * Math.hypot(b.x - a.x, b.y - a.y) / g.d0);
   const wx = (g.m0.x - g.cam0.x) / g.cam0.s, wy = (g.m0.y - g.cam0.y) / g.cam0.s;
   state.cam = { s, x: m.x - wx * s, y: m.y - wy * s };
   applyCamera();
