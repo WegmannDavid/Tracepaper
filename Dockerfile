@@ -36,8 +36,8 @@ USER root
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
-# Pin this to the version you checked: `--build-arg CLAUDE_CODE=<version>`.
-ARG CLAUDE_CODE=latest
+# The version the image was last checked with; another with `--build-arg CLAUDE_CODE=<version>`.
+ARG CLAUDE_CODE=2.1.358
 RUN npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE}" && npm cache clean --force
 # What the project's CAD scripts are written with.
 RUN pip install --no-cache-dir --no-compile -c /opt/tracepaper/constraints.txt cadquery

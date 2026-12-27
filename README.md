@@ -18,7 +18,7 @@ Tracepaper doesn't care which CAD tool or constraint solver is behind a scene. T
 
 ## Viewer
 
-Needs Python 3.9 or newer and a browser, and nothing else from PyPI, except for scenes: those need OpenCascade's Python binding, OCP, which CadQuery and build123d install. Without either, `pip install -e ".[scenes]"` installs it (tested with OCP 7.9). Beyond Python:
+Needs Python 3.9 or newer and a browser, and nothing else from PyPI, except for scenes: those need OpenCascade's Python binding, OCP, which CadQuery and build123d install. Without either, `pip install -e ".[scenes]"` installs it. Tracepaper is tested with OCP 7.9 and doesn't work with OCP 8 yet. Beyond Python:
 
 - `rsvg-convert` (librsvg), for the PNGs of `tracepaper render` and `tracepaper inspect`;
 - `ssh`, for a reMarkable;
@@ -144,6 +144,26 @@ The full path keeps it working in a project whose own Python environment is acti
 After migrating, `tracepaper adopt` records the new version. The check fetches from GitHub, which takes a second, and works offline with what it last fetched.
 
 `tracepaper render scene.step#view` (or `name.plot.json`, or `plate.3mf`) and `tracepaper inspect [path]` are the AI's side of the loop. `render` draws a view as the viewer does, as SVG and PNG, so the AI can look at it first, and says what's wrong in its `.tp.json`; a slicer project it draws from above and checks against the plate. `inspect` reports on the newest sketch file under `path` (strokes, picked colours, moved labels, frames) and renders the whole view plus close-ups of the ink.
+
+## In a container
+
+For one person on their own computer who wants Tracepaper, and the AI working with it, kept away from the rest of the computer. The `Dockerfile` builds two images, and `compose.yaml` runs either, with Docker or Podman:
+
+```sh
+TRACEPAPER_PROJECT=~/Projects/house docker compose up viewer                        # the viewer on the project
+TRACEPAPER_PROJECT=~/Projects/house docker compose run --rm --service-ports agent   # Claude Code on the project
+```
+
+With rootless Podman, set `PODMAN_USERNS=keep-id` as well, so that you inside the container are you outside it; without it, the container can't write into the project.
+
+- **`viewer`** is `tracepaper view` on the project, with OCP for scenes, and `render` and `inspect`. Its pages are at `http://127.0.0.1:7310`, as without a container.
+- **`agent`** is the viewer's image with Claude Code, the Tracepaper skill and CadQuery. Claude starts the viewer itself, as the skill says, at the same address. Log in once inside, or pass `ANTHROPIC_API_KEY`: its home folder is a volume, `agent-home`, which keeps the login and Claude's settings.
+- **One of the two at a time:** both use port 7310.
+- **What a container sees:** the project's folder, at `/project`, and nothing else of the computer: not your home folder, nor your ssh keys. It runs as you (set `UID` and `GID` if yours aren't 1000), so what it writes into the project is yours, and without any of root's capabilities. The CAD scripts that the AI writes and runs are held by the same walls. It does reach the internet, which Claude needs. Under SELinux (Fedora), mounting labels the project's folder for the container (`:Z`), so name a project's folder, not your home folder.
+- **The port** is published to this computer only (`127.0.0.1:7310`), under the same number inside and outside: the viewer answers only pages at `127.0.0.1` or `localhost` with its own port. Inside, it listens on all the container's addresses (`TRACEPAPER_HOST=0.0.0.0`, or `tracepaper view --host`). Don't publish the port to the network: the viewer asks nobody who they are.
+- **Versions:** the image holds the Tracepaper it was built from, the Python packages listed in `docker/constraints.txt` (OCP 7.9.3, CadQuery 2.8.0), and the Claude Code version named in the `Dockerfile`. To update, pull this repository and build again (`docker compose build`). `tracepaper check` has nothing to say inside, since the image isn't a checkout.
+- **To check an image** after changing a version, in a project with a scene: `docker compose run --rm viewer tracepaper render build/<scene>.step` draws it and says where, and `docker compose run --rm agent python -c "import cadquery, OCP; print(cadquery.__version__, OCP.__version__)"` says what the CAD scripts get.
+- **A reMarkable** isn't set up in the containers: they have no ssh key for it. Run the viewer outside a container to draw with one.
 
 ## Writing scenes
 

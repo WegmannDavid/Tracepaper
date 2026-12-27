@@ -21,7 +21,7 @@ services:
     build: { context: ., target: viewer }
     image: tracepaper-viewer
     volumes:
-      - "${TRACEPAPER_PROJECT:-.}:/project"
+      - "${TRACEPAPER_PROJECT:-.}:/project:Z"   # Z: under SELinux, label the folder for this container
     read_only: true
     tmpfs: [/tmp]
 
@@ -35,7 +35,7 @@ services:
     environment:
       - ANTHROPIC_API_KEY   # or log in once inside: the home volume keeps it
     volumes:
-      - "${TRACEPAPER_PROJECT:-.}:/project"
+      - "${TRACEPAPER_PROJECT:-.}:/project:Z"   # Z: under SELinux, label the folder for this container
       - agent-home:/home/tracepaper
 
 volumes:
