@@ -50,10 +50,26 @@ class ServerTest(unittest.TestCase):
         r = conn.getresponse()
         data = r.read()
         conn.close()
+        self.headers = r.headers  # of the last response
         return r.status, data
 
     def put_sketch(self, name, body, **headers):
         return self.request("PUT", f"/api/sketch/{name}", body.encode(), {"X-Tracepaper": "1", **headers})
+
+    def test_what_pages_and_files_may_run(self):
+        # A page runs this server's scripts and its own inline ones, and loads from nowhere else.
+        for page in ("/", "/view/a.svg", "/view/models/part.glb"):
+            self.assertEqual(self.request("GET", page)[0], 200)
+            policy = dict(p.strip().split(" ", 1) for p in self.headers["Content-Security-Policy"].split(";") if " " in p.strip())
+            self.assertEqual(policy["default-src"], "'none'", page)
+            self.assertNotIn("unsafe", policy["script-src"], page)
+            self.assertEqual("sha256-" in policy["script-src"], page.endswith(".glb"), page)  # its import map
+            self.assertEqual(self.headers["X-Content-Type-Options"], "nosniff")
+        # A view's file opened in a tab of its own runs nothing, nor does anything else.
+        for path in ("/api/file/a.svg", "/api/sketch/b.svg", "/api/views", "/viewer/app.js", "/api/file/gone.svg"):
+            self.request("GET", path)
+            self.assertTrue(self.headers["Content-Security-Policy"].startswith("sandbox; default-src 'none';"), path)
+            self.assertEqual(self.headers["X-Content-Type-Options"], "nosniff")
 
     def test_listing(self):
         status, data = self.request("GET", "/api/views")

@@ -18,7 +18,11 @@ Tracepaper doesn't care which CAD tool or constraint solver is behind a scene. T
 
 ## Viewer
 
-Needs Python 3.9 or newer and a browser, and for scenes OpenCascade's Python binding, OCP, which CadQuery and build123d install (or `pip install cadquery-ocp`).
+Needs Python 3.9 or newer and a browser, and nothing else from PyPI, except for scenes: those need OpenCascade's Python binding, OCP, which CadQuery and build123d install. Without either, `pip install -e ".[scenes]"` installs it (tested with OCP 7.9). Beyond Python:
+
+- `rsvg-convert` (librsvg), for the PNGs of `tracepaper render` and `tracepaper inspect`;
+- `ssh`, for a reMarkable;
+- `git`, for `tracepaper check`.
 
 ```sh
 python3 -m tracepaper view tests/geometry     # the test scenes, from this directory
@@ -44,6 +48,7 @@ python3 -m tracepaper view tests/geometry     # the test scenes, from this direc
   - Pointing at a node in the tree lights it up in the view, so it is found: in 3D also when it is hidden or behind other parts.
   - The *Tree* heading folds the whole tree away, for room for what is below it in the panel. The eye beside it hides or shows everything at once: hide it all, then show the one node you want.
   - A part drawn in one colour has a dot of it before its name. What starts hidden comes from the file.
+- **What the viewer lets in:** it serves on `127.0.0.1` only, to pages of its own, and writes nothing but sketch files next to their views. A view's file never runs as script, in the viewer or opened by its address, and loads nothing from another host: the server's `Content-Security-Policy` sees to it, so a sheet from somebody else is safe to look at. Any program of any user on the same computer can still reach the server.
 - **After updating Tracepaper,** restart a running `tracepaper view`. Pages come fresh from disk, but the server behind them doesn't.
 
 To get a `tracepaper` command for use in other projects:

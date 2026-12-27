@@ -9,9 +9,12 @@ used. Scenes need OpenCascade's Python binding (OCP); everything else, only Pyth
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -52,6 +55,16 @@ PAGES = {"sheet": "index.html", "model": "model.html"}
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8"}
 VIEW_TYPES = {"sheet": "image/svg+xml", "model": "model/gltf-binary"}
+# What a page may load and run (Content-Security-Policy): this server's own files and what the
+# page makes of them itself, so that nothing in a view's file runs as script or reaches another
+# host; {inline} are the page's own inline scripts. Sheets style their shapes inline.
+PAGE_POLICY = ("default-src 'none'; script-src 'self'{inline}; style-src 'self' 'unsafe-inline'; "
+               "img-src 'self' data: blob:; connect-src 'self' data: blob:; font-src 'self' data:; "
+               "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+# And everything else the server sends, a view's file above all: opened in a tab of its own, an
+# SVG is a document of this server's, so its scripts would be the viewer's. Nothing in it runs.
+FILE_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+INLINE_SCRIPT = re.compile(rb"<script\b[^>]*>(.+?)</script>", re.DOTALL)
 
 
 @dataclass
@@ -429,11 +442,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # keep the terminal quiet
         pass
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send(self, status: int, body: bytes, content_type: str, policy: str = FILE_POLICY) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", policy)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -488,7 +503,12 @@ class Handler(BaseHTTPRequestHandler):
         path = (VIEWER_DIR / rel).resolve()
         if not path.is_relative_to(VIEWER_DIR) or path.suffix not in CONTENT_TYPES or not path.is_file():
             return self._error(404, "not found")
-        self._send(200, path.read_bytes(), CONTENT_TYPES[path.suffix])
+        body, policy = path.read_bytes(), FILE_POLICY
+        if path.suffix == ".html":
+            inline = "".join(f" 'sha256-{base64.b64encode(hashlib.sha256(text).digest()).decode()}'"
+                             for text in INLINE_SCRIPT.findall(body))
+            policy = PAGE_POLICY.format(inline=inline)
+        self._send(200, body, CONTENT_TYPES[path.suffix], policy)
 
     def do_GET(self) -> None:
         if not self._allowed():
@@ -599,6 +619,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.close_connection = True
         q = hub.subscribe(client, draws)

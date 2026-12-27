@@ -10,6 +10,12 @@ readme = "README.md"
 license = { text = "All rights reserved" }
 authors = [{ name = "David Wegmann" }]
 requires-python = ">=3.9"
+dependencies = []  # the viewer, sheets and plots need only Python itself
+
+[project.optional-dependencies]
+# Scenes (.step files, and the sections and projections drawn of them) need OpenCascade's Python
+# binding, OCP. CadQuery and build123d bring it along; without either, this extra does.
+scenes = ["cadquery-ocp"]
 
 [project.scripts]
 tracepaper = "tracepaper.cli:main"

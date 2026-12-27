@@ -232,6 +232,12 @@ class ViewerInFirefox(unittest.TestCase):
         house.layer("Outline").polyline("walls", [(0, 0), (24000, 0), (24000, 18000), (0, 18000)], closed=True)
         house.layer("Dimensions").linear("d-w", (0, 0), (24000, 0), "24000", dir="x", offset=-1500)
         house.save(cls.dir / "house.svg")
+        # A sheet from elsewhere, with scripts in it and a picture from another host.
+        (cls.dir / "hostile.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20" '
+            'onload="document.title = \'ran onload\'"><script>document.title = "ran script";</script>'
+            '<a href="javascript:document.title = \'ran link\'"><rect id="link" width="40" height="20" fill="#ccc"/></a>'
+            '<image href="http://127.0.0.1:9/away.png" width="5" height="5"/></svg>')
         # A veneer 1 mm thick, and 0.5 mm under it a part whose edges must stay hidden.
         boxes_glb(cls.dir / "veneer.glb", [("veneer", (0, 0, 0), (100, 100, 1), (0.85, 0.85, 0.85)),
                                            ("under", (40, 40, -1), (60, 60, -0.5), (0.85, 0.85, 0.85))])
@@ -468,6 +474,29 @@ class ViewerInFirefox(unittest.TestCase):
         self.assertLess(got["further"], got["s"])  # and out from there, to sketch beside it
         self.assertAlmostEqual(got["least"], got["s"] / 4)
         self.assertEqual(got["fitted"], [got["opened"], got["s"]])
+
+    def test_a_sheet_runs_no_script(self):
+        # Neither in the viewer's page, which also loads nothing from another host for it,
+        self.open_viewer("hostile.svg")
+        got = self.m.run("""
+            const blocked = [];
+            document.addEventListener('securitypolicyviolation', (e) => blocked.push(e.effectiveDirective));
+            const title = document.title;
+            const link = document.querySelector('#link'), image = tp.state.root.querySelector('image');
+            image.after(image.cloneNode());  // asks for the picture again, now that we listen
+            link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+            setTimeout(() => done({ same: document.title === title, title: document.title, blocked: [...new Set(blocked)].sort(),
+                                    drawn: !!link }), 300);
+        """)
+        self.assertTrue(got["same"], got["title"])
+        self.assertTrue(got["drawn"])
+        self.assertIn("img-src", got["blocked"])
+        # nor opened as a file in a tab of its own, where it would be a document of the viewer's.
+        base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.m.call("WebDriver:Navigate", {"url": f"{base}/api/file/hostile.svg"})
+        time.sleep(0.5)
+        title = self.m.call("WebDriver:ExecuteScript", {"script": "return document.title;", "args": []})["value"]
+        self.assertEqual(title, "")
 
     def test_lines_keep_their_width_on_screen(self):
         self.open_viewer("tree.svg")
