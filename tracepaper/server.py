@@ -50,6 +50,7 @@ SCENES_KEPT = 4  # scenes kept read, and
 DRAWN_KEPT = 32  # their views kept drawn
 KEEPALIVE = 5  # seconds between keep-alives on the pen stream, which notice closed windows
 LAST_WINDOW = 10  # seconds after the last window closed that the tablet is let go
+LOCAL = "127.0.0.1"  # where the viewer listens, and where its pages are
 VIEWER_DIR = Path(__file__).resolve().parent / "viewer"
 PAGES = {"sheet": "index.html", "model": "model.html"}
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -726,11 +727,14 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"mtime": _mtime(target)})
 
 
-def make_server(target: Path, port: int = 0, pen=None) -> ViewerServer:
+def make_server(target: Path, port: int = 0, pen=None, host: str = LOCAL) -> ViewerServer:
     """A server for a project folder, or for the folder of one view (which it then opens).
 
     Port 0 picks a free port. pen is a tablet (see pen.RemarkablePen) that the pages can
-    connect and whose input then goes to the viewer.
+    connect and whose input then goes to the viewer. host is the address to listen on: this
+    computer's own, or inside a container all of the container's ("0.0.0.0"), whose port is
+    then published to the computer's own address. Either way the pages are at 127.0.0.1 or
+    localhost and the same port, and a request for another name is refused.
     """
     target = target.resolve()
     if target.is_dir():
@@ -742,11 +746,11 @@ def make_server(target: Path, port: int = 0, pen=None) -> ViewerServer:
     else:
         raise SystemExit(f"tracepaper: {target} is not a directory, a .step, .svg, .glb, .3mf or .cnc file")
     try:
-        return ViewerServer(("127.0.0.1", port), directory, initial, pen)
+        return ViewerServer((host, port), directory, initial, pen)
     except OSError:
-        if port == 0:
+        if port == 0 or host != LOCAL:  # a port published from a container must be the one asked for
             raise
-        return ViewerServer(("127.0.0.1", 0), directory, initial, pen)
+        return ViewerServer((host, 0), directory, initial, pen)
 
 
 def open_page(url: str) -> None:
@@ -764,9 +768,15 @@ def open_page(url: str) -> None:
     threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
 
-def serve(target: Path, port: int, open_browser: bool, pen=None) -> None:
-    server = make_server(target, port, pen)
+def serve(target: Path, port: int, open_browser: bool, pen=None, host: str = LOCAL) -> None:
+    try:
+        server = make_server(target, port, pen, host)
+    except OSError as e:
+        raise SystemExit(f"tracepaper: cannot listen on {host}:{port}: {e.strerror or e}")
     print(f"Tracepaper: {server.directory}\n  {server.url}  (Ctrl+C to stop)", flush=True)
+    if host != LOCAL:
+        print(f"  Listening on {host}, for a container: publish the port to this computer only, "
+              f"as 127.0.0.1:{server.server_address[1]}, not to the network.", flush=True)
     if open_browser:
         open_page(server.url)
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # stop the same way when killed

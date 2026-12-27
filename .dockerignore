@@ -1,0 +1,11 @@
+# Only what the image is built from goes to the builder.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!SPEC.md
+!SPEC-v0.md
+!tracepaper/**
+!skills/tracepaper/SKILL.md
+!docker/**
+**/__pycache__

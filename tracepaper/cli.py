@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 from .pen import HOLD, RemarkablePen
@@ -16,6 +17,10 @@ def main(argv=None) -> None:
                       help="the build folder, whose .step scenes, .plot.json plots, .3mf slicer projects, .cnc machine code, and older "
                            ".svg sheets and .glb models it shows (in subfolders too), or one view to open directly")
     view.add_argument("--port", type=int, default=7310, help="port to serve on (default 7310, or a free one)")
+    view.add_argument("--host", default=os.environ.get("TRACEPAPER_HOST") or "127.0.0.1", metavar="ADDRESS",
+                      help="the address to listen on (default 127.0.0.1, this computer only, or $TRACEPAPER_HOST). "
+                           "Inside a container, 0.0.0.0, with the port published to the computer's 127.0.0.1 under "
+                           "the same number: the pages stay at http://127.0.0.1:PORT")
     view.add_argument("--no-browser", action="store_true", help="don't open a browser")
     view.add_argument("--tablet-host", default="remarkable", metavar="HOST",
                       help="the ssh host of the reMarkable 2 that the pages' Connect button uses "
@@ -52,7 +57,7 @@ def main(argv=None) -> None:
                        help="keep the current version instead, and don't offer GitHub's newest again")
     args = parser.parse_args(argv)
     if args.command == "view":
-        serve(Path(args.path), args.port, not args.no_browser, RemarkablePen(args.tablet_host, args.rotate))
+        serve(Path(args.path), args.port, not args.no_browser, RemarkablePen(args.tablet_host, args.rotate), args.host)
     elif args.command == "render":
         from .render import render
         print(render(args.view, args.frame, args.out, args.pose))

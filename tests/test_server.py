@@ -231,6 +231,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.put_sketch("notes.txt", SHEET)[0], 404)
         self.assertFalse((self.dir / "a.sketch.svg").exists())
 
+    def test_listens_for_a_container(self):
+        # On all addresses, as in a container whose port is published: still only for pages at
+        # this computer's own address, and on the port asked for or not at all.
+        server = make_server(self.dir, 0, host="0.0.0.0")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            self.assertEqual(server.server_address[0], "0.0.0.0")
+            port = server.server_address[1]
+            self.assertEqual(server.url, f"http://127.0.0.1:{port}/")
+            for host, status in ((f"127.0.0.1:{port}", 200), (f"localhost:{port}", 200), (f"192.168.1.5:{port}", 403),
+                                 (f"0.0.0.0:{port}", 403)):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.request("GET", "/api/views", headers={"Host": host})
+                self.assertEqual(conn.getresponse().status, status, host)
+                conn.close()
+            with self.assertRaises(OSError):
+                make_server(self.dir, port, host="0.0.0.0")
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_rejects_foreign_host(self):
         self.assertEqual(self.request("GET", "/api/views", host="evil.example:80")[0], 403)
 

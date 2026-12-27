@@ -1,0 +1,42 @@
+# Tracepaper in a container, on your own computer (see the Dockerfile and the README).
+#
+#   TRACEPAPER_PROJECT=~/Projects/house docker compose up viewer
+#       the viewer on the project, at http://127.0.0.1:7310
+#   TRACEPAPER_PROJECT=~/Projects/house docker compose run --rm --service-ports agent
+#       Claude Code on the project, with the skill; it starts the viewer itself, at the same address
+#
+# One of the two at a time: both use port 7310. Either sees the project's folder and nothing
+# else of the computer, runs as you (set UID and GID if yours aren't 1000), and its port is
+# published to this computer only.
+x-contained: &contained
+  user: "${UID:-1000}:${GID:-1000}"
+  ports:
+    - "127.0.0.1:7310:7310"   # the same number on both sides: the pages are at 127.0.0.1:7310
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  viewer:
+    <<: *contained
+    build: { context: ., target: viewer }
+    image: tracepaper-viewer
+    volumes:
+      - "${TRACEPAPER_PROJECT:-.}:/project"
+    read_only: true
+    tmpfs: [/tmp]
+
+  agent:
+    <<: *contained
+    profiles: [agent]
+    build: { context: ., target: agent }
+    image: tracepaper-agent
+    stdin_open: true
+    tty: true
+    environment:
+      - ANTHROPIC_API_KEY   # or log in once inside: the home volume keeps it
+    volumes:
+      - "${TRACEPAPER_PROJECT:-.}:/project"
+      - agent-home:/home/tracepaper
+
+volumes:
+  agent-home:
